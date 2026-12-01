@@ -1,0 +1,57 @@
+env_1 原生 NVIDIA 浮点深度修复（2026-12-01）
+
+结论
+当前已验证的 env_1 可执行文件中，APIPCamera::BeginPlay 把所有捕获组件设为 SCS_FinalColorLDR（枚举 2）。
+此路径下 DepthPlanar/DepthPerspective 的大于 1 的输出被截断；不能用于米制几何。
+仅将这两类捕获源改为 SCS_FinalColorHDR（枚举 8），即可恢复浮点米制深度。
+RGB 和 DepthVis 仍保持原捕获源。
+
+证据
+1. 原进程格式对照：DepthPlanar/Perspective 的浮点输出全 1，PNG 全白；DepthVis 浮点有变化。
+   output/depth-diagnosis/format-probe.json。
+2. 已剥离符号的 ELF 仍导出 APIPCamera vtable。与 ACineCameraActor vtable 对照，结合反汇编定位 BeginPlay。
+   vtable=0xa0dd30，BeginPlay 槽位=106，函数=0x229e2f0。
+   0x229e3db 的指令 c6 80 f2 01 00 00 02 为 CaptureSource=2，RBX 为图像类型。
+3. GDB 独立进程在赋值处仅令图像类型 1/2 的 CaptureSource=8，浮点深度恢复。
+   原程序没有被修改。output/depth-diagnosis/hdr-geometry.json。
+4. 无调试器启动器单场景校准通过：
+   方块前表面真实距离 4.95 / 9.95 / 19.95 米；实测 4.94921875 / 9.9453125 / 19.9375 米。
+   最大绝对误差 0.0125 米。
+   平面/透视深度投影比例校验覆盖 40776 个有效像素，99% 相对误差约 0.000744（0.0744%）。
+   output/depth-validation/20261201T092752Z/report.json。
+5. 连续 20 轮、20 个不同时间戳的深度取图通过：output/depth-diagnosis/stability.json。
+6. 最终正常窗口和默认端口 41451 复核通过：
+   output/native-smoke/20261201T092958Z/report.json。
+   Drone_1/front_0，256x256，两种浮点深度不再全 1，RGB 和 DepthVis 正常。
+
+使用方法
+关闭旧场景；在项目根目录执行：
+  python3 scripts/run_env1_depth_hdr.py -windowed -ResX=640 -ResY=480 -log
+默认使用 scripts/native_airsim_settings.json（Drone_1/front_0，256x256，端口41451）。
+可用 --settings 路径更换配置；启动器自动将它放在引擎命令行末尾，避免此打包版本吞入后续参数。
+启动后取图复核：
+  ~/miniconda3/envs/citynavagent/bin/python scripts/native_airsim_smoke.py --vehicle Drone_1 --camera front_0
+只读几何复核：
+  ~/miniconda3/envs/citynavagent/bin/python scripts/native_depth_validate.py --port 41451
+
+实现与范围
+scripts/native/depth_hdr.c：LD_PRELOAD 库，在本进程中替换 APIPCamera 的 BeginPlay vtable 槽位；
+调用原 BeginPlay 后，仅把 captures[1]/captures[2] 的 CaptureSource 从 2 改为 8。
+读取 /proc/self/exe，跳过继承预加载环境的其他子程序。
+scripts/run_env1_depth_hdr.py：先核对原始 ELF SHA256，再按源码指纹按需编译并只对此场景进程启用库。
+支持的原始 ELF SHA256：67d7c4e12c8211257d660e63817d887aab48d68e798114b654d59b5c8a202770。
+这是针对此 env_1 打包版本的运行时适配；不直接用于其他场景/版本。原 AirVLN.sh 不自动启用它。
+原可执行文件 SHA256 在完成后重新核对，保持不变；系统驱动、utils/env_utils.py 未修改。
+后续导航服务若自行启动场景，需要显式接入这个启动方式。
+
+诊断限制
+两个场景并行诊断期间出现 VK_ERROR_DEVICE_LOST；原因未确定，不等同于显存不足。
+停止旧场景后，修复启动器单场景校准、连续取图及最终窗口验收均通过。
+最初两次启动器将 --settings 放在引擎参数前，导致此版本忽略配置并使用默认 SimpleFlight；已改为放在末尾。
+初次方块校准因相机局部NED与物体全局NED相差初始Z=-10米，放置错误；修正坐标差后通过。
+所有诊断临时方块已删除、相机配置已恢复；41452 测试场景已关闭，最终 41451 修复场景已打开。
+完整导航仍未验收；不能将天空/极远处读到的上万米深度当作已校准的真实远距离精度。
+
+源码参考
+https://github.com/microsoft/AirSim/blob/main/Unreal/Plugins/AirSim/Source/PIPCamera.cpp
+https://github.com/microsoft/AirSim/blob/main/Unreal/Plugins/AirSim/Source/RenderRequest.cpp

@@ -1,0 +1,51 @@
+CityNavAgent 部署交接说明
+更新时间：2026-11-30
+
+请先读本文件，再读其余记录。CityNavAgent-部署记录.txt 按时间追加，开头是最初状态；其中“文件夹为空”“尚未安装 WSL”等早期描述已经过时，不代表当前状态。以本说明及最新对照记录为准。
+
+用户目标
+在本机部署官方 CityNavAgent。此前优先尝试 WSL GPU，未成功；现在计划安装 Windows + 原生 Ubuntu 24.04 LTS 双系统。尚未确认原生 Ubuntu 已安装或其 NVIDIA 驱动已配置。
+
+官方来源
+CityNavAgent：https://github.com/EmbodiedCity/CityNavAgent.code
+AirVLN：https://github.com/AirVLN/AirVLN
+继续前重新核对 README。CityNavAgent 的 README 仍可能包含旧仓库的克隆命令，应使用上述迁移后的官方仓库。
+
+已知硬件及磁盘（Windows 只读检查时）
+RTX 5060，约 8 GB 显存；物理内存约 32 GB。
+一块约 1 TB 的 GPT 硬盘，UEFI 启动。EFI 约 200 MB；C 约 354 GB，D 约 200 GB，另有约 400 GB 未分配空间。C/D 当时未启用 BitLocker。分区操作前必须重新检查；不要自动删除、格式化或更改现有分区。
+
+项目和历史文件位置
+Windows 项目：D:\workforce\project\CityNavAgent
+已验证场景：该项目内 ENVs\env_1\LinuxNoEditor
+Windows 诊断工作区：C:\Users\Administrator\Documents\Codex\2026-11-25\referenced-chatgpt-conversation-this-is-an
+完整历史报告在上述工作区 outputs，测试脚本在 work。
+旧 WSL Conda：/home/hmw/miniconda3/envs/citynavagent
+旧 WSL 图形实验：/home/hmw/citynav-dozen-adapt 等目录。
+原生 Ubuntu 是另一套系统，不能假定 /home/hmw 或 /mnt/d 存在。请重新查明 Windows 分区挂载位置和实际项目路径。不要直接复制 Windows/WSL 的虚拟环境来替代原生环境配置。
+
+已完成和未完成
+1. 旧 WSL Python 3.10、PyTorch 2.7.1+cu128、torchvision 0.22.1+cu128，RTX 5060 CUDA 运算通过。GroundingDINO CUDA 扩展曾针对 sm_120 编译并完成真实检测测试。
+2. 已下载 GroundingDINO 和离线 BERT 权重，详见包内下载清单；原生 Ubuntu 下先查找并复用已有文件，避免重复下载。
+3. env_1 场景及核心二进制曾核对官方校验信息。CPU Lavapipe 实验路径能生成正常 256×256 彩色 RGB。深度和完整导航未验收。
+4. WSL GPU 路径采用实验性的 Vulkan/Dozen/D3D12 转换，真实场景持续为纯色。简单 GPU 计算/绘制、sRGB、HDR、大偏移 uniform、真实顶点索引和三维纹理采样等样例通过，不等于真实场景兼容。
+5. 正常 CPU 与异常 GPU 抓帧的四组通道共八个着色器相同。旧 GPU 抓帧中部分合成参数异常，但直接运行时相同类型参数在录制时正确。尚未证明具体根因，不能直接认定显存不足或环形缓冲区覆盖。
+6. 对齐、同步、强制 bindless、录制时参数快照等诊断未修好场景。未奏效的对齐/快照/映射追踪代码已从当前实验驱动移除，历史版本留在 work/archived-uniform-probes。
+7. 不要在原生 Ubuntu 中启用、安装或复制 WSL 的实验 Dozen/Lavapipe 图形补丁和驱动环境变量。原生路线先使用适配 RTX 5060 的 NVIDIA Linux 驱动及其 Vulkan 实现，独立验证。
+8. 用户此前没有提供外部模型 API 凭据。SAM 权重、完整导航注释/记忆图等尚需检查和补齐，不能声称完整项目已部署成功。8 GB 显存下模型与仿真器并行运行未验收。
+
+原生 Ubuntu 的下一步
+先只读检查 Ubuntu 版本、显卡驱动、nvidia-smi、Vulkan 实际设备/驱动、项目和场景路径。
+先让 env_1 在原生 NVIDIA GPU 上启动，通过 AirSim RPC 获取有空间变化的彩色画面；保存画面和统计，检查深度。
+再在独立 Conda 环境重建项目依赖，迁移必要的代码适配，补齐模型/API/导航资产，逐步运行代理。
+不要修改用户正在编辑的 utils/env_utils.py，除非任务确实需要，且先审阅现有改动。
+安装大包、下载大模型/数据、改变系统设置前需征求用户同意。不要索取或打印密钥；让用户本地配置。
+
+建议阅读顺序
+00-先读交接说明.txt
+WSL-GPU正常与异常对照记录.txt
+CityNavAgent-部署记录.txt（按时间理解，不要套用开头的旧状态）
+WSL-GPU回放诊断记录.txt
+其余权重清单、检测结果及 CPU 记录按需阅读。
+
+这个交接包是文本状态和少量验证材料，不包含项目源代码、Conda 环境、模型或大型抓帧。那些文件需要单独保留和定位。

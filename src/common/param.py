@@ -10,7 +10,7 @@ class Param:
     def __init__(self):
         self.parser = argparse.ArgumentParser(description="")
 
-        project_prefix = Path(str(os.getcwd())).parent.resolve()
+        project_prefix = Path(__file__).resolve().parents[2]
         self.parser.add_argument('--project_prefix', type=str, default=str(project_prefix), help="project path")
 
         self.parser.add_argument('--run_type', type=str, default="train", help="run_type in [collect, train, eval]")
@@ -27,8 +27,8 @@ class Param:
         self.parser.add_argument('--batchSize', type=int, default=8)
         self.parser.add_argument("--trainer_gpu_device", type=int, default=0, help='GPU')
 
-        self.parser.add_argument('--Image_Height_RGB', type=int, default=224)
-        self.parser.add_argument('--Image_Width_RGB', type=int, default=224)
+        self.parser.add_argument('--Image_Height_RGB', type=int, default=256)
+        self.parser.add_argument('--Image_Width_RGB', type=int, default=256)
         self.parser.add_argument('--Image_Height_DEPTH', type=int, default=256)
         self.parser.add_argument('--Image_Width_DEPTH', type=int, default=256)
 
@@ -68,6 +68,16 @@ class Param:
         self.parser.add_argument('--vlnbert', action="store_true", default="prevalent")
         self.parser.add_argument('--featdropout', action="store_true", default=0.4)
         self.parser.add_argument('--action_feature', action="store_true", default=32)
+
+        self.parser.add_argument('--scene-id', type=int, default=3)
+        self.parser.add_argument('--split', default='val_seen')
+        self.parser.add_argument('--data-dir', default=str(project_prefix / 'data'))
+        self.parser.add_argument('--episode-id')
+        self.parser.add_argument('--max-episodes', type=int, default=1, help='0 selects all episodes')
+        self.parser.add_argument('--max-nav-steps', type=int, default=60)
+        self.parser.add_argument('--vlm', choices=['sam'], default='sam')
+        self.parser.add_argument('--record', action='store_true')
+        self.parser.add_argument('--preflight', action='store_true')
 
         self.args = self.parser.parse_args()
 

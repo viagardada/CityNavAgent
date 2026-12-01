@@ -1,0 +1,73 @@
+{
+  "SettingsVersion": 1.2,
+  "SimMode": "ComputerVision",
+  "ViewMode": "Fpv",
+  "ApiServerPort": 41451,
+  "CameraDefaults": {
+    "CaptureSettings": [
+      {
+        "ImageType": 0,
+        "Width": 256,
+        "Height": 256,
+        "FOV_Degrees": 90
+      },
+      {
+        "ImageType": 1,
+        "Width": 256,
+        "Height": 256,
+        "FOV_Degrees": 90
+      },
+      {
+        "ImageType": 2,
+        "Width": 256,
+        "Height": 256,
+        "FOV_Degrees": 90
+      }
+    ]
+  },
+  "Vehicles": {
+    "Drone_1": {
+      "VehicleType": "ComputerVision",
+      "AutoCreate": true,
+      "X": 0,
+      "Y": 0,
+      "Z": 0,
+      "Cameras": {
+        "front_0": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0,
+          "Pitch": 0,
+          "Roll": 0,
+          "Yaw": 0,
+          "CaptureSettings": [
+            {
+              "ImageType": 0,
+              "Width": 256,
+              "Height": 256,
+              "FOV_Degrees": 90
+            },
+            {
+              "ImageType": 1,
+              "Width": 256,
+              "Height": 256,
+              "FOV_Degrees": 90
+            },
+            {
+              "ImageType": 2,
+              "Width": 256,
+              "Height": 256,
+              "FOV_Degrees": 90
+            },
+            {
+              "ImageType": 3,
+              "Width": 256,
+              "Height": 256,
+              "FOV_Degrees": 90
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,70 @@
+原生 Ubuntu 单任务导航验收（2026-12-01）
+
+当前结论
+SAM、CLIP、导航依赖、模型图像API、仿真控制、探索、记忆路径、轨迹保存和评分链路已全部实际执行。
+最后一次60步预算单任务进程退出码0，未再发生OOM/解析/路径转换/评分异常。
+这条任务未成功到达目标：NE=43.56777046819009米，SR/OSR/SPL/SDTW均为0。
+这只是单任务端到端运行验收，不是论文指标复现成功。
+
+用户授权与凭据
+用户已在本地.env填写配置，目的地主机api.deepseek.com。
+自动审批第一次拒绝图片请求，原因是缺少向该第三方发送具体截图的明确授权；该次没有执行。
+随后用户明确选择“允许图像测试及本次单任务导航”，之后请求获准并正常执行。
+此授权涵盖本次env_3所选任务及必要联调，不应自动扩展成全部场景/全部评测任务的外发授权。
+实际.env未被打印或写入报告；示例.env.example保留空密钥，真实.env由Git忽略。
+
+资源与依赖
+SAM ViT-H：2564550879字节，SHA256=a7bf3b02f3ebf1267aba913ff637d9a2d5c33d3173bb679e46d9f338c26f262e。
+从Meta官方HTTPS地址下载并核对大小，摘要为本地计算；未找到独立官方完整SHA256，不应称其为独立官方哈希认证。
+CLIP ViT-L/14：932768134字节，SHA256=b8cca3fd41ae0c99ba7e8951adf17d267cdb84cd88be6f7c2e0eca1737a03836，与OpenAI官方源码嵌入的摘要一致。
+原AzureEdge域名TLS连接失败，使用同一官方openaipublic Blob存储入口并进行完整SHA256核对；没有关闭TLS校验。
+位置：external/Grounded_Sam_Lite/weights/{sam_vit_h_4b8939.pth,clip/ViT-L-14.pt}。
+CLIP源码固定a1d071733d7111c9c014f024669f959182114e33，SAM包segment-anything1.0。
+补齐Open3D0.18、numba0.59.1、scikit-learn1.3.2、h5py3.11、utm0.7、fastdtw0.3.4、yacs等。
+安装命令需在已配置的Conda编译环境下使用pip install --no-build-isolation -r scripts/requirements-native-navigation.txt。
+CLIP旧构建脚本依赖pkg_resources；隔离构建拉取的新setuptools不兼容，使用现有setuptools80构建通过。
+pip check通过。完整快照：scripts/requirements-native-navigation.lock.txt、scripts/conda-native-navigation-explicit.txt。
+
+实际验证
+output/data-setup/model-api-smoke.json：一次256-token上限的图像请求通过，模型正确描述城市街道。
+DeepSeek官方默认启用思考模式，第一次短请求只有空正文；根据官方文档关闭思考后通过。
+output/data-setup/navigation-model-smoke.json：SAM+DINO非空掩码7776像素，CLIP图像/文本特征维度768，均通过。
+output/data-setup/simulator-control-smoke.json：通过控制端口30000启动env_3，设置任务起点，读取八向256x256 RGB和深度，再关闭自建场景。
+scripts/check_llm_adapter.py：离线核对模型名、PNG MIME、JSON模式相关请求和有限失败处理；不访问网络。
+另外检查了JSON提取/类型校验、四个正负方向的路径插值及记忆路径朝向、位置轨迹评分。
+
+运行入口
+在项目根目录执行：
+  ~/miniconda3/envs/citynavagent/bin/python scripts/run_single_navigation.py
+默认选择env_3/val_seen任务39OWYR0EPTP8S0UVO2ERQR5AHEQFYA，SAM，256x256，最大导航步数60。
+仅检查依赖/资产/本地配置，不调用API：
+  ~/miniconda3/envs/citynavagent/bin/python scripts/run_single_navigation.py --preflight
+可通过--max-nav-steps改变预算，但应明确这是新的实验配置，不能把不同预算结果混为论文复现结果。
+入口先做资产预检，自动启动本机控制服务，执行SimRun.py，最后只清理自己启动的服务和场景。
+本次结束后30000~30005端口均无活动监听，未遗留自建仿真器。
+
+本次必要代码适配
+src/common/param.py：使用实际项目路径，补齐场景/任务过滤/预算/预检参数，统一默认256像素。
+SimRun.py：消除函数内对全局env_id的依赖；限制选定任务；从环境读取密钥/模型；评分前保存轨迹；导出metrics。
+src/llm/query_llm.py：请求使用配置模型，不再写死gpt-4o；正确PNG MIME；HTTP超时与有限重试，取消无限递归重试。
+对官方DeepSeek端点，CITYNAV_THINKING=auto时关闭思考以返回短导航答案，可通过enabled/disabled显式覆盖。
+多视角规划请求使用JSON对象输出格式；src/llm/prompt_builder.py增加JSON对象提取和类型校验，保存实际响应到output/llm_responses。
+airsim_plugin/AirVLNSimulatorServerTool.py：查找当前ENVs，直接启动ELF而非依赖shell存活，TCP/RPC就绪检查，仅管理自建进程；不再依赖netstat或按端口杀其他进程。
+utils/utils.py：修复包内maps导入；记忆路径保留完整节点朝向；修复负向XY插值重复乘符号。
+SimRun.py：评分pred_traj统一为XYZ三维；完整朝向仍在pred_traj_memory等字段中保留。
+external/lm_nav：CLIP使用本地权重路径；仅在实际调用可选spaCy功能时导入spaCy。
+没有修改用户已有改动的utils/env_utils.py。
+
+8GB GPU资源适配
+实际发生过SAM与仿真器并行OOM；SAM单独模型测试峰值约6401MiB。
+CITYNAV_DINO_CPU_OFFLOAD=1：检测结束、SAM编码前临时把DINO权重转CPU；下一次检测自动转回CUDA，不更改权重或计算精度。
+PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True：减少大块分配碎片。仅CPU卸载仍不足，联合此设置后受限试跑和完整试跑通过。
+这两项由单任务入口默认设置，环境变量可覆盖；没有换成小SAM，也没有启用半精度。
+
+最终任务结果
+日志：output/data-setup/navigation-single-task-final.log。
+轨迹：output/output_data_3.json；仅1条任务，pred_traj共60个XYZ点，探索列表含起点共17点，记忆路径44点。
+指标：output/metrics_3.json。
+任务耗时日志约20.91秒，不包含完整启动和所有模型加载时间。
+原生模型为DeepSeek Flash，分辨率256，和论文原模型/配置并非严格一致。
+后续应分析预算截断、记忆路线和模型选择导致的导航失败，再对齐论文设置并补齐完整评测图；不要通过重复抽样挑选成功结果。

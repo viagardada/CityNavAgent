@@ -1,0 +1,61 @@
+原生 Ubuntu 进展（2026-12-01，Asia/Shanghai）
+
+当前项目：/home/fox-coat/projects/CityNavAgent
+NVIDIA 驱动：用户报告 595.99.02，RTX 5060。Vulkan 枚举为 NVIDIA proprietary。
+用户已成功以 Vulkan 启动 env_1 并看到正常场景。
+
+已创建 ~/miniconda3/envs/citynavagent，Python 3.10.22。
+最小依赖：AirSim 1.7.0、NumPy 1.26.4、OpenCV contrib 4.9.0.80、msgpack-rpc-python 0.4.1。
+pip check 通过。锁定清单：scripts/requirements-native-smoke.lock.txt。
+尚未安装 PyTorch、CUDA Toolkit 或完整导航依赖。
+
+默认场景 RPC 41451 可用，但车辆为 PhysXCar。
+scripts/native_airsim_smoke.py 已实际取图：256x144 RGB 有约 2.1 万种颜色，人工检查有场景细节。
+深度未验收：DepthPlanar 和 DepthPerspective 都不超过 1.0，约 71%/74% 像素为 1.0，疑似截断。
+最终报告：output/native-smoke/20261201T085612Z/report.json，passed=false。
+此前 20261201T085539Z 报告的 passed=true 判据过弱，已被后续报告替代；不能用于认定深度有效。
+
+已准备 scripts/native_airsim_settings.json，ComputerVision / Drone_1 / front_0 / 256x256 / 初始Z=-10。
+尚未启动此配置；需关闭当前场景，再通过 --settings 绝对路径重启。
+下一步对 Drone_1/front_0 取图并继续定位米制深度。
+未修改 utils/env_utils.py，未下载模型或调用外部 API。
+
+Drone_1 测试更新：
+用户通过 --settings 启动后，RPC listVehicles 已确认只有 Drone_1。
+front_0 RGB 约 2.1 万种颜色。两种浮点深度均全为 1.0，仍未通过。
+读取源码发现项目 getImageResponses 对场景 1/7 特判使用 DepthVis PNG 绿色通道 / 255；utils/env_utils.py 对 1/7 也选择这条路径。
+实测 DepthVis 有 224 个灰度值且存在空间变化，env_1 原有归一化输入路径具备可用候选；不能据此声称浮点米制深度正常或导航已通过。
+报告：output/native-smoke/20261201T085920Z/report.json。
+测试配置 CameraDefaults 在自定义 front_0 上未生效，实测仍 256x144。
+已将 0/1/2/3 类 CaptureSettings 显式写入 front_0，目标 256x256，需再次重启验证。
+
+256x256 复核完成：
+用户再次重启后，Drone_1/front_0 四种图像均为 256x256。
+RGB 有 30261 种颜色，DepthVis 有 228 种灰度，二者非恒定检查通过。
+DepthPlanar/DepthPerspective 仍全为 1.0；完整 smoke 的 passed=false 是这两项导致。
+env_1 项目原有 RGB + DepthVis 读取路径的基础图像检查通过，尚未验证移动响应、导航或米制精度。
+最新报告：output/native-smoke/20261201T090105Z/report.json。
+下一步准备支持 RTX 5060 的 PyTorch GPU 环境和 GroundingDINO 检测测试。
+
+原生 GPU 视觉模块恢复完成：
+用户安装 PyTorch 2.7.1+cu128 / torchvision 0.22.1+cu128，并报告 CUDA 矩阵运算通过。
+原生 citynavagent 环境已安装 CUDA nvcc 12.8.93、GCC/G++ 13.4 和 Ninja（均在独立 Conda 环境，不更换系统驱动）。
+GroundingDINO / BERT 现有全部 6 个文件与 download-manifest.json 的大小和 SHA256 逐一相符，无需下载新权重。
+已将 GroundingDINO_SwinT_OGC.py 中旧 /mnt/d 路径改为项目根目录下相对路径。
+补齐 external/Grounded_Sam_Lite/setup.py，复用已有源码和 PyTorch pip CUDA 包头文件，以 sm_120 编译并 editable 安装 groundingdino 0.1.0。
+推理依赖记录：scripts/requirements-native-dino.txt。
+算子前向/反向与 PyTorch 参考实现对比通过，最大前向绝对误差 1.1920928955078125e-07。
+实际场景 RGB 离线检测通过：road 1 框、building 1 框、tree 2 框；阈值 0.3。
+模型加载与推理约 2.76 秒，PyTorch 峰值分配约 999.5 MiB；不代表完整导航显存。
+结果：output/native-dino/20261201T091223Z/report.json 和 detections.png。
+复测：在项目根目录运行 ~/miniconda3/envs/citynavagent/bin/python scripts/native_dino_smoke.py --image output/native-smoke/20261201T090105Z/rgb.png。
+pip check 通过。环境锁定清单：scripts/requirements-native-vision.lock.txt、scripts/conda-native-vision-explicit.txt。
+SAM、完整导航 Python 依赖、任务注释/记忆图、API 配置尚未完成。浮点深度问题未修复。
+
+浮点深度后续已修复并验收：
+上条“浮点深度问题未修复”已过时。原因是此 env_1 的深度捕获源使用 FinalColorLDR。
+已提供 scripts/run_env1_depth_hdr.py，以进程内适配仅将两类浮点深度改为 FinalColorHDR。
+原程序/系统驱动保持不变，需使用新启动器启用，不自动影响原 AirVLN.sh 或导航服务。
+已通过已知 5/10/20 米方块距离测试（最大误差约1.25厘米）、投影几何关系、20轮连续取图和默认41451窗口取图。
+最终报告：output/native-smoke/20261201T092958Z/report.json，passed=true。
+详见 浮点深度修复-20261201.txt。

@@ -1,24 +1,29 @@
-import math
-import numba as nb
-import airsim
-import numpy as np
 import copy
+import math
+
+import airsim
+import numba as nb
+import numpy as np
 
 from airsim_plugin.airsim_settings import AirsimActions, AirsimActionSettings
 from airsim_plugin.AirVLNSimulatorClientTool import AirVLNSimulatorClientTool
-
 from src.common.param import args
-
 from utils.logger import logger
-from utils.shorest_path_sensor import ShortestPathSensor, EuclideanDistance3, EuclideanDistance1
+from utils.shorest_path_sensor import (
+    EuclideanDistance1,
+    EuclideanDistance3,
+    ShortestPathSensor,
+)
 
 
 class SimState:
-    def __init__(self, index=-1,
-                 step=0,
-                 episode_info={},
-                 pose=airsim.Pose(),
-                 ):
+    def __init__(
+        self,
+        index=-1,
+        step=0,
+        episode_info={},
+        pose=airsim.Pose(),
+    ):
         self.index = index
         self.step = step
         self.episode_info = copy.deepcopy(episode_info)
@@ -30,37 +35,37 @@ class SimState:
         self.SUCCESS_DISTANCE = 20
 
         self.DistanceToGoal = {
-            '_metric': 0,
-            '_previous_position': None,
+            "_metric": 0,
+            "_previous_position": None,
         }
         self.Success = {
-            '_metric': 0,
+            "_metric": 0,
         }
         self.NDTW = {
-            '_metric': 0,
-            'locations': [],
-            'gt_locations': (np.array(episode_info['reference_path'])[:, 0:3]).tolist(),
+            "_metric": 0,
+            "locations": [],
+            "gt_locations": (np.array(episode_info["reference_path"])[:, 0:3]).tolist(),
         }
         self.SDTW = {
-            '_metric': 0,
+            "_metric": 0,
         }
         self.PathLength = {
-            '_metric': 0,
-            '_previous_position': None,
+            "_metric": 0,
+            "_previous_position": None,
         }
         self.OracleSuccess = {
-            '_metric': 0,
+            "_metric": 0,
         }
         self.StepsTaken = {
-            '_metric': 0,
+            "_metric": 0,
         }
 
         self.distance_data_pre_frame = {
-            'distance_front_data': 0.0,
-            'distance_up_data': 0.0,
-            'distance_down_data': 0.0,
-            'distance_left_data': 0.0,
-            'distance_right_data': 0.0,
+            "distance_front_data": 0.0,
+            "distance_up_data": 0.0,
+            "distance_down_data": 0.0,
+            "distance_left_data": 0.0,
+            "distance_right_data": 0.0,
         }
 
         self.pre_carrot_idx = 0
@@ -77,31 +82,38 @@ class ENV:
     def __init__(self, load_scenes: list):
         self.batch = None
 
-        if args.run_type in ['collect', 'train'] and args.collect_type in ['dagger', 'SF']:
-            self.shortest_path_sensor = ShortestPathSensor(args.nav_graph_path, args.token_dict_path, load_scenes)
+        if args.run_type in ["collect", "train"] and args.collect_type in [
+            "dagger",
+            "SF",
+        ]:
+            self.shortest_path_sensor = ShortestPathSensor(
+                args.nav_graph_path, args.token_dict_path, load_scenes
+            )
 
             self.nav_graph_token_dict = {}
             for scen_id in load_scenes:
-                self.nav_graph_token_dict[scen_id] = self.shortest_path_sensor.token_dicts[scen_id]
+                self.nav_graph_token_dict[scen_id] = (
+                    self.shortest_path_sensor.token_dicts[scen_id]
+                )
 
     def set_batch(self, batch):
         self.batch = copy.deepcopy(batch)
         return
 
     def get_obs_at(self, index: int, state):
-        assert self.batch is not None, 'batch is None'
+        assert self.batch is not None, "batch is None"
         item = self.batch[index]
 
-        if args.run_type in ['collect', 'train'] and args.collect_type in ['TF']:
-            if state.step >= len(item['actions']) or state.is_end:
+        if args.run_type in ["collect", "train"] and args.collect_type in ["TF"]:
+            if state.step >= len(item["actions"]) or state.is_end:
                 teacher_action = AirsimActions.STOP
                 done = state.is_end
                 progress = 1.0
             else:
-                teacher_action = item['actions'][state.step]
+                teacher_action = item["actions"][state.step]
                 done = state.is_end
-                progress = state.step / len(item['actions'])
-        elif args.run_type in ['eval'] and args.collect_type in ['TF']:
+                progress = state.step / len(item["actions"])
+        elif args.run_type in ["eval"] and args.collect_type in ["TF"]:
             teacher_action = AirsimActions.STOP
             done = state.is_end
             if not done:
@@ -109,15 +121,22 @@ class ENV:
             else:
                 progress = 1.0
 
-        elif args.run_type in ['collect', 'train'] and args.collect_type in ['dagger', 'SF']:
+        elif args.run_type in ["collect", "train"] and args.collect_type in [
+            "dagger",
+            "SF",
+        ]:
             if state.is_end:
                 teacher_action = AirsimActions.STOP
             else:
-                teacher_action, state = get_teacher_action_at(index, state, self.nav_graph_token_dict, self.shortest_path_sensor)
+                teacher_action, state = get_teacher_action_at(
+                    index, state, self.nav_graph_token_dict, self.shortest_path_sensor
+                )
 
             done = state.is_end
-            progress, state = get_progress_sensor_at(index, state, self.nav_graph_token_dict, self.shortest_path_sensor)
-        elif args.run_type in ['eval'] and args.collect_type in ['dagger', 'SF']:
+            progress, state = get_progress_sensor_at(
+                index, state, self.nav_graph_token_dict, self.shortest_path_sensor
+            )
+        elif args.run_type in ["eval"] and args.collect_type in ["dagger", "SF"]:
             teacher_action = AirsimActions.STOP
             done = state.is_end
             if not done:
@@ -126,42 +145,59 @@ class ENV:
                 progress = 1.0
 
         else:
-            logger.error('wrong type')
+            logger.error("wrong type")
             raise NotImplementedError
 
         return (teacher_action, done, progress), state
 
 
-def get_teacher_action_at(index: int, state: SimState, nav_graph_token_dict: dict, shortest_path_sensor: ShortestPathSensor):
+def get_teacher_action_at(
+    index: int,
+    state: SimState,
+    nav_graph_token_dict: dict,
+    shortest_path_sensor: ShortestPathSensor,
+):
     prev_action = state.pre_action
 
-    if state.step < len(state.episode_info['reference_path']) and \
-        np.allclose(
-            [state.pose.position.x_val, state.pose.position.y_val, state.pose.position.z_val],
-            state.episode_info['reference_path'][state.step][0:3],
-            atol=1e-3
-        ):
-
-        teacher_action = state.episode_info['actions'][state.step]
+    if state.step < len(state.episode_info["reference_path"]) and np.allclose(
+        [
+            state.pose.position.x_val,
+            state.pose.position.y_val,
+            state.pose.position.z_val,
+        ],
+        state.episode_info["reference_path"][state.step][0:3],
+        atol=1e-3,
+    ):
+        teacher_action = state.episode_info["actions"][state.step]
 
     else:
-        scene_id = int(state.episode_info['scene_id'])
+        scene_id = int(state.episode_info["scene_id"])
 
-        source = [state.pose.position.x_val, state.pose.position.y_val, state.pose.position.z_val]
-        source_nearest_node_token = cast_point_to_nearest_node_in_nav_graph_2(source, nav_graph_token_dict[scene_id])
+        source = [
+            state.pose.position.x_val,
+            state.pose.position.y_val,
+            state.pose.position.z_val,
+        ]
+        source_nearest_node_token = cast_point_to_nearest_node_in_nav_graph_2(
+            source, nav_graph_token_dict[scene_id]
+        )
 
-        if args.dagger_mode == 'end':
+        if args.dagger_mode == "end":
             if state.end_point_nearest_node_token is not None:
                 target_nearest_node_token = state.end_point_nearest_node_token
             else:
-                target = state.episode_info['goals'][0]['position']
-                target_nearest_node_token = cast_point_to_nearest_node_in_nav_graph_2(target, nav_graph_token_dict[scene_id])
+                target = state.episode_info["goals"][0]["position"]
+                target_nearest_node_token = cast_point_to_nearest_node_in_nav_graph_2(
+                    target, nav_graph_token_dict[scene_id]
+                )
 
                 state.end_point_nearest_node_token = target_nearest_node_token
 
-        elif args.dagger_mode == 'nearest':
+        elif args.dagger_mode == "nearest":
             waypoint, state = find_waypoint_at(index, state)
-            waypoint_token = cast_point_to_nearest_node_in_nav_graph_2(waypoint, nav_graph_token_dict[scene_id])
+            waypoint_token = cast_point_to_nearest_node_in_nav_graph_2(
+                waypoint, nav_graph_token_dict[scene_id]
+            )
 
             target = waypoint
             target_nearest_node_token = waypoint_token
@@ -171,17 +207,20 @@ def get_teacher_action_at(index: int, state: SimState, nav_graph_token_dict: dic
 
         pose = state.pose
 
-
         while True:
             shortest_paths = shortest_path_sensor.get_shortest_paths(
                 str(source_nearest_node_token),
                 str(target_nearest_node_token),
-                int(scene_id)
+                int(scene_id),
             )
             if len(shortest_paths) <= 1:
-                if state.pre_carrot_idx < len(state.unique_path)-1:
-                    waypoint, state = find_waypoint_at(index, state, force_to_find_next=True)
-                    waypoint_token = cast_point_to_nearest_node_in_nav_graph_2(waypoint, nav_graph_token_dict[scene_id])
+                if state.pre_carrot_idx < len(state.unique_path) - 1:
+                    waypoint, state = find_waypoint_at(
+                        index, state, force_to_find_next=True
+                    )
+                    waypoint_token = cast_point_to_nearest_node_in_nav_graph_2(
+                        waypoint, nav_graph_token_dict[scene_id]
+                    )
 
                     target = waypoint
                     target_nearest_node_token = waypoint_token
@@ -194,9 +233,13 @@ def get_teacher_action_at(index: int, state: SimState, nav_graph_token_dict: dic
         vs_token = shortest_path_sensor.get_vs_token(shortest_paths[1], scene_id)
         next_point = np.array(nav_graph_token_dict[scene_id][vs_token])
 
-
         #
-        end_to_current_yaw = math.atan2(next_point[1] - pose.position.y_val, next_point[0] - pose.position.x_val) - airsim.to_eularian_angles(pose.orientation)[2]
+        end_to_current_yaw = (
+            math.atan2(
+                next_point[1] - pose.position.y_val, next_point[0] - pose.position.x_val
+            )
+            - airsim.to_eularian_angles(pose.orientation)[2]
+        )
         if abs(end_to_current_yaw) > math.radians(90):
             if abs(end_to_current_yaw) > math.radians(180):
                 if end_to_current_yaw > 0:
@@ -210,7 +253,6 @@ def get_teacher_action_at(index: int, state: SimState, nav_graph_token_dict: dic
                 teacher_action = AirsimActions.TURN_LEFT
 
             return teacher_action, state
-
 
         #
         new_poses = []
@@ -226,16 +268,19 @@ def get_teacher_action_at(index: int, state: SimState, nav_graph_token_dict: dic
         new_positions = []
         for new_pose in new_poses:
             new_positions.append(
-                np.array([new_pose.position.x_val, new_pose.position.y_val, new_pose.position.z_val])
+                np.array(
+                    [
+                        new_pose.position.x_val,
+                        new_pose.position.y_val,
+                        new_pose.position.z_val,
+                    ]
+                )
             )
 
         distance_list = []
         for position in new_positions:
-            distance_list.append(
-                EuclideanDistance3(position, next_point)
-            )
+            distance_list.append(EuclideanDistance3(position, next_point))
         distance_list_argsort = np.array(distance_list).argsort()
-
 
         #
         teacher_action = AirsimActions.STOP
@@ -244,21 +289,39 @@ def get_teacher_action_at(index: int, state: SimState, nav_graph_token_dict: dic
                 continue
 
             # 上下
-            if action_list[distance_list_argsort[i]] == AirsimActions.GO_UP and prev_action == AirsimActions.GO_DOWN:
+            if (
+                action_list[distance_list_argsort[i]] == AirsimActions.GO_UP
+                and prev_action == AirsimActions.GO_DOWN
+            ):
                 continue
-            elif action_list[distance_list_argsort[i]] == AirsimActions.GO_DOWN and prev_action == AirsimActions.GO_UP:
+            elif (
+                action_list[distance_list_argsort[i]] == AirsimActions.GO_DOWN
+                and prev_action == AirsimActions.GO_UP
+            ):
                 continue
 
             # 左右
-            elif action_list[distance_list_argsort[i]] == AirsimActions.MOVE_LEFT and prev_action == AirsimActions.MOVE_RIGHT:
+            elif (
+                action_list[distance_list_argsort[i]] == AirsimActions.MOVE_LEFT
+                and prev_action == AirsimActions.MOVE_RIGHT
+            ):
                 continue
-            elif action_list[distance_list_argsort[i]] == AirsimActions.MOVE_RIGHT and prev_action == AirsimActions.MOVE_LEFT:
+            elif (
+                action_list[distance_list_argsort[i]] == AirsimActions.MOVE_RIGHT
+                and prev_action == AirsimActions.MOVE_LEFT
+            ):
                 continue
 
             # 左转 右转
-            elif action_list[distance_list_argsort[i]] == AirsimActions.TURN_LEFT and prev_action == AirsimActions.TURN_RIGHT:
+            elif (
+                action_list[distance_list_argsort[i]] == AirsimActions.TURN_LEFT
+                and prev_action == AirsimActions.TURN_RIGHT
+            ):
                 continue
-            elif action_list[distance_list_argsort[i]] == AirsimActions.TURN_RIGHT and prev_action == AirsimActions.TURN_LEFT:
+            elif (
+                action_list[distance_list_argsort[i]] == AirsimActions.TURN_RIGHT
+                and prev_action == AirsimActions.TURN_LEFT
+            ):
                 continue
 
             teacher_action = action_list[distance_list_argsort[i]]
@@ -272,15 +335,23 @@ def find_waypoint_at(index: int, state: SimState, force_to_find_next=False):
         carrot_pos = state.waypoint[state.step]
 
     else:
-        curr_pos = [state.pose.position.x_val, state.pose.position.y_val, state.pose.position.z_val]
+        curr_pos = [
+            state.pose.position.x_val,
+            state.pose.position.y_val,
+            state.pose.position.z_val,
+        ]
         pre_carrot_idx = state.pre_carrot_idx
-        path = state.episode_info['reference_path']
+        path = state.episode_info["reference_path"]
         unique_path = state.unique_path
 
         if not force_to_find_next:
-            carrot_pos, carrot_idx, unique_path = find_carrot_pos(curr_pos, pre_carrot_idx, path, unique_path)
+            carrot_pos, carrot_idx, unique_path = find_carrot_pos(
+                curr_pos, pre_carrot_idx, path, unique_path
+            )
         else:
-            carrot_pos, carrot_idx, unique_path = find_carrot_pos(curr_pos, pre_carrot_idx+1, path, unique_path)
+            carrot_pos, carrot_idx, unique_path = find_carrot_pos(
+                curr_pos, pre_carrot_idx + 1, path, unique_path
+            )
 
         state.pre_carrot_idx = carrot_idx
         state.waypoint[state.step] = carrot_pos
@@ -288,10 +359,11 @@ def find_waypoint_at(index: int, state: SimState, force_to_find_next=False):
 
     return carrot_pos, state
 
+
 def find_carrot_pos(curr_pos, pre_carrot_idx, path, unique_path):
     look_ahead_scale = 10
 
-    assert len(path) > 0, 'wrong path'
+    assert len(path) > 0, "wrong path"
 
     if unique_path is None or len(unique_path) == 0:
         unique_path = []
@@ -301,27 +373,39 @@ def find_carrot_pos(curr_pos, pre_carrot_idx, path, unique_path):
             else:
                 unique_path.append(point[0:3])
 
-    assert len(unique_path) > 0, 'wrong unique_path'
+    assert len(unique_path) > 0, "wrong unique_path"
 
-    if pre_carrot_idx >= len(unique_path)-1:
+    if pre_carrot_idx >= len(unique_path) - 1:
         carrot_pos = unique_path[-1][0:3]
-        carrot_idx = len(unique_path)-1
+        carrot_idx = len(unique_path) - 1
         return carrot_pos, carrot_idx, unique_path
 
     compute_pre_carrot_idx = pre_carrot_idx
     min_distance_xyz = 1e10
-    for unique_path_index in range(pre_carrot_idx, min(pre_carrot_idx+3, len(unique_path))):
-        distance_xyz = EuclideanDistance3(np.array(curr_pos[0:3]), np.array(unique_path[unique_path_index][0:3]))
+    for unique_path_index in range(
+        pre_carrot_idx, min(pre_carrot_idx + 3, len(unique_path))
+    ):
+        distance_xyz = EuclideanDistance3(
+            np.array(curr_pos[0:3]), np.array(unique_path[unique_path_index][0:3])
+        )
         if round(distance_xyz) < min_distance_xyz:
             compute_pre_carrot_idx = unique_path_index
             min_distance_xyz = distance_xyz
 
     carrot_idx = None
     for unique_path_index in range(compute_pre_carrot_idx, len(unique_path)):
-        distance_xy = EuclideanDistance3(np.array(curr_pos[0:2]), np.array(unique_path[unique_path_index][0:2]))
-        distance_z = EuclideanDistance1(np.array(curr_pos[2]), np.array(unique_path[unique_path_index][2]))
-        if round(distance_xy) >= look_ahead_scale * AirsimActionSettings.FORWARD_STEP_SIZE or \
-            round(distance_z) >= look_ahead_scale * AirsimActionSettings.UP_DOWN_STEP_SIZE:
+        distance_xy = EuclideanDistance3(
+            np.array(curr_pos[0:2]), np.array(unique_path[unique_path_index][0:2])
+        )
+        distance_z = EuclideanDistance1(
+            np.array(curr_pos[2]), np.array(unique_path[unique_path_index][2])
+        )
+        if (
+            round(distance_xy)
+            >= look_ahead_scale * AirsimActionSettings.FORWARD_STEP_SIZE
+            or round(distance_z)
+            >= look_ahead_scale * AirsimActionSettings.UP_DOWN_STEP_SIZE
+        ):
             carrot_idx = unique_path_index
             break
 
@@ -332,31 +416,49 @@ def find_carrot_pos(curr_pos, pre_carrot_idx, path, unique_path):
 
     return carrot_pos, carrot_idx, unique_path
 
-def get_progress_sensor_at(index: int, state: SimState, nav_graph_token_dict: dict, shortest_path_sensor: ShortestPathSensor):
-    scene_id = int(state.episode_info['scene_id'])
+
+def get_progress_sensor_at(
+    index: int,
+    state: SimState,
+    nav_graph_token_dict: dict,
+    shortest_path_sensor: ShortestPathSensor,
+):
+    scene_id = int(state.episode_info["scene_id"])
 
     # 1
     if state.start_point_nearest_node_token is not None:
         start_point_token = state.start_point_nearest_node_token
     else:
-        start_point = state.episode_info['start_position']
-        start_point_token = cast_point_to_nearest_node_in_nav_graph_2(start_point, nav_graph_token_dict[scene_id])
+        start_point = state.episode_info["start_position"]
+        start_point_token = cast_point_to_nearest_node_in_nav_graph_2(
+            start_point, nav_graph_token_dict[scene_id]
+        )
         state.start_point_nearest_node_token = start_point_token
 
     # 2
-    curr_pos = [state.pose.position.x_val, state.pose.position.y_val, state.pose.position.z_val]
-    curr_pos_token = cast_point_to_nearest_node_in_nav_graph_2(curr_pos, nav_graph_token_dict[scene_id])
+    curr_pos = [
+        state.pose.position.x_val,
+        state.pose.position.y_val,
+        state.pose.position.z_val,
+    ]
+    curr_pos_token = cast_point_to_nearest_node_in_nav_graph_2(
+        curr_pos, nav_graph_token_dict[scene_id]
+    )
 
     # 3
     waypoint, state = find_waypoint_at(index, state)
-    waypoint_token = cast_point_to_nearest_node_in_nav_graph_2(waypoint, nav_graph_token_dict[scene_id])
+    waypoint_token = cast_point_to_nearest_node_in_nav_graph_2(
+        waypoint, nav_graph_token_dict[scene_id]
+    )
 
     # 4
     if state.end_point_nearest_node_token is not None:
         goal_token = state.end_point_nearest_node_token
     else:
-        goal = state.episode_info['goals'][0]['position']
-        goal_token = cast_point_to_nearest_node_in_nav_graph_2(goal, nav_graph_token_dict[scene_id])
+        goal = state.episode_info["goals"][0]["position"]
+        goal_token = cast_point_to_nearest_node_in_nav_graph_2(
+            goal, nav_graph_token_dict[scene_id]
+        )
         state.end_point_nearest_node_token = goal_token
 
     # 1
@@ -371,18 +473,21 @@ def get_progress_sensor_at(index: int, state: SimState, nav_graph_token_dict: di
         curr_pos_2_waypoint_steps = len(curr_pos_2_waypoint_shortest_paths) - 1
 
     # 2
-    waypoint_2_goal_steps = len(state.unique_path)-1 - state.pre_carrot_idx
+    waypoint_2_goal_steps = len(state.unique_path) - 1 - state.pre_carrot_idx
 
     # 3
-    start_point_2_goal_steps = len(state.unique_path)-1
-
+    start_point_2_goal_steps = len(state.unique_path) - 1
 
     #
     if start_point_2_goal_steps <= 0:
-        logger.warning('start_point_2_goal_steps <= 0')
+        logger.warning("start_point_2_goal_steps <= 0")
         progress = 1.0
     else:
-        progress = 1.0 - (curr_pos_2_waypoint_steps + waypoint_2_goal_steps) / start_point_2_goal_steps
+        progress = (
+            1.0
+            - (curr_pos_2_waypoint_steps + waypoint_2_goal_steps)
+            / start_point_2_goal_steps
+        )
         if progress <= 0:
             progress = 0.0
 
@@ -391,18 +496,27 @@ def get_progress_sensor_at(index: int, state: SimState, nav_graph_token_dict: di
 
 
 def getPoseAfterMakeAction(pose: airsim.Pose, action):
-    current_position = np.array([pose.position.x_val, pose.position.y_val, pose.position.z_val])
-    current_rotation = np.array([
-        pose.orientation.x_val, pose.orientation.y_val, pose.orientation.z_val, pose.orientation.w_val
-    ])
+    current_position = np.array(
+        [pose.position.x_val, pose.position.y_val, pose.position.z_val]
+    )
+    current_rotation = np.array(
+        [
+            pose.orientation.x_val,
+            pose.orientation.y_val,
+            pose.orientation.z_val,
+            pose.orientation.w_val,
+        ]
+    )
 
     if action == AirsimActions.MOVE_FORWARD:
-        pitch, roll, yaw = airsim.to_eularian_angles(airsim.Quaternionr(
-            x_val=current_rotation[0],
-            y_val=current_rotation[1],
-            z_val=current_rotation[2],
-            w_val=current_rotation[3]
-        ))
+        pitch, roll, yaw = airsim.to_eularian_angles(
+            airsim.Quaternionr(
+                x_val=current_rotation[0],
+                y_val=current_rotation[1],
+                z_val=current_rotation[2],
+                w_val=current_rotation[3],
+            )
+        )
         pitch = 0
         roll = 0
 
@@ -412,15 +526,20 @@ def getPoseAfterMakeAction(pose: airsim.Pose, action):
         unit_vector = np.array([unit_x, unit_y, unit_z])
         assert unit_z == 0
 
-        new_position = np.array(current_position) + unit_vector * AirsimActionSettings.FORWARD_STEP_SIZE
+        new_position = (
+            np.array(current_position)
+            + unit_vector * AirsimActionSettings.FORWARD_STEP_SIZE
+        )
         new_rotation = current_rotation.copy()
     elif action == AirsimActions.TURN_LEFT:
-        pitch, roll, yaw = airsim.to_eularian_angles(airsim.Quaternionr(
-            x_val=current_rotation[0],
-            y_val=current_rotation[1],
-            z_val=current_rotation[2],
-            w_val=current_rotation[3]
-        ))
+        pitch, roll, yaw = airsim.to_eularian_angles(
+            airsim.Quaternionr(
+                x_val=current_rotation[0],
+                y_val=current_rotation[1],
+                z_val=current_rotation[2],
+                w_val=current_rotation[3],
+            )
+        )
         pitch = 0
         roll = 0
 
@@ -433,15 +552,20 @@ def getPoseAfterMakeAction(pose: airsim.Pose, action):
         new_position = current_position.copy()
         new_rotation = airsim.to_quaternion(new_pitch, new_roll, new_yaw)
         new_rotation = [
-            new_rotation.x_val, new_rotation.y_val, new_rotation.z_val, new_rotation.w_val
+            new_rotation.x_val,
+            new_rotation.y_val,
+            new_rotation.z_val,
+            new_rotation.w_val,
         ]
     elif action == AirsimActions.TURN_RIGHT:
-        pitch, roll, yaw = airsim.to_eularian_angles(airsim.Quaternionr(
-            x_val=current_rotation[0],
-            y_val=current_rotation[1],
-            z_val=current_rotation[2],
-            w_val=current_rotation[3]
-        ))
+        pitch, roll, yaw = airsim.to_eularian_angles(
+            airsim.Quaternionr(
+                x_val=current_rotation[0],
+                y_val=current_rotation[1],
+                z_val=current_rotation[2],
+                w_val=current_rotation[3],
+            )
+        )
         pitch = 0
         roll = 0
 
@@ -454,43 +578,57 @@ def getPoseAfterMakeAction(pose: airsim.Pose, action):
         new_position = current_position.copy()
         new_rotation = airsim.to_quaternion(new_pitch, new_roll, new_yaw)
         new_rotation = [
-            new_rotation.x_val, new_rotation.y_val, new_rotation.z_val, new_rotation.w_val
+            new_rotation.x_val,
+            new_rotation.y_val,
+            new_rotation.z_val,
+            new_rotation.w_val,
         ]
     elif action == AirsimActions.GO_UP:
-        pitch, roll, yaw = airsim.to_eularian_angles(airsim.Quaternionr(
-            x_val=current_rotation[0],
-            y_val=current_rotation[1],
-            z_val=current_rotation[2],
-            w_val=current_rotation[3]
-        ))
+        pitch, roll, yaw = airsim.to_eularian_angles(
+            airsim.Quaternionr(
+                x_val=current_rotation[0],
+                y_val=current_rotation[1],
+                z_val=current_rotation[2],
+                w_val=current_rotation[3],
+            )
+        )
         pitch = 0
         roll = 0
 
         unit_vector = np.array([0, 0, -1])
 
-        new_position = np.array(current_position) + unit_vector * AirsimActionSettings.UP_DOWN_STEP_SIZE
+        new_position = (
+            np.array(current_position)
+            + unit_vector * AirsimActionSettings.UP_DOWN_STEP_SIZE
+        )
         new_rotation = current_rotation.copy()
     elif action == AirsimActions.GO_DOWN:
-        pitch, roll, yaw = airsim.to_eularian_angles(airsim.Quaternionr(
-            x_val=current_rotation[0],
-            y_val=current_rotation[1],
-            z_val=current_rotation[2],
-            w_val=current_rotation[3]
-        ))
+        pitch, roll, yaw = airsim.to_eularian_angles(
+            airsim.Quaternionr(
+                x_val=current_rotation[0],
+                y_val=current_rotation[1],
+                z_val=current_rotation[2],
+                w_val=current_rotation[3],
+            )
+        )
         pitch = 0
         roll = 0
 
         unit_vector = np.array([0, 0, -1])
 
-        new_position = np.array(current_position) + unit_vector * AirsimActionSettings.UP_DOWN_STEP_SIZE * (-1)
+        new_position = np.array(
+            current_position
+        ) + unit_vector * AirsimActionSettings.UP_DOWN_STEP_SIZE * (-1)
         new_rotation = current_rotation.copy()
     elif action == AirsimActions.MOVE_LEFT:
-        pitch, roll, yaw = airsim.to_eularian_angles(airsim.Quaternionr(
-            x_val=current_rotation[0],
-            y_val=current_rotation[1],
-            z_val=current_rotation[2],
-            w_val=current_rotation[3]
-        ))
+        pitch, roll, yaw = airsim.to_eularian_angles(
+            airsim.Quaternionr(
+                x_val=current_rotation[0],
+                y_val=current_rotation[1],
+                z_val=current_rotation[2],
+                w_val=current_rotation[3],
+            )
+        )
         pitch = 0
         roll = 0
 
@@ -498,15 +636,19 @@ def getPoseAfterMakeAction(pose: airsim.Pose, action):
         unit_y = 1.0 * math.sin(math.radians(float(yaw * 180 / math.pi) + 90))
         unit_vector = np.array([unit_x, unit_y, 0])
 
-        new_position = np.array(current_position) + unit_vector * AirsimActionSettings.LEFT_RIGHT_STEP_SIZE * (-1)
+        new_position = np.array(
+            current_position
+        ) + unit_vector * AirsimActionSettings.LEFT_RIGHT_STEP_SIZE * (-1)
         new_rotation = current_rotation.copy()
     elif action == AirsimActions.MOVE_RIGHT:
-        pitch, roll, yaw = airsim.to_eularian_angles(airsim.Quaternionr(
-            x_val=current_rotation[0],
-            y_val=current_rotation[1],
-            z_val=current_rotation[2],
-            w_val=current_rotation[3]
-        ))
+        pitch, roll, yaw = airsim.to_eularian_angles(
+            airsim.Quaternionr(
+                x_val=current_rotation[0],
+                y_val=current_rotation[1],
+                z_val=current_rotation[2],
+                w_val=current_rotation[3],
+            )
+        )
         pitch = 0
         roll = 0
 
@@ -514,7 +656,10 @@ def getPoseAfterMakeAction(pose: airsim.Pose, action):
         unit_y = 1.0 * math.sin(math.radians(float(yaw * 180 / math.pi) + 90))
         unit_vector = np.array([unit_x, unit_y, 0])
 
-        new_position = np.array(current_position) + unit_vector * AirsimActionSettings.LEFT_RIGHT_STEP_SIZE
+        new_position = (
+            np.array(current_position)
+            + unit_vector * AirsimActionSettings.LEFT_RIGHT_STEP_SIZE
+        )
         new_rotation = current_rotation.copy()
     else:
         new_position = current_position.copy()
@@ -522,23 +667,21 @@ def getPoseAfterMakeAction(pose: airsim.Pose, action):
 
     new_pose = airsim.Pose(
         position_val=airsim.Vector3r(
-            x_val=new_position[0],
-            y_val=new_position[1],
-            z_val=new_position[2]
+            x_val=new_position[0], y_val=new_position[1], z_val=new_position[2]
         ),
         orientation_val=airsim.Quaternionr(
             x_val=new_rotation[0],
             y_val=new_rotation[1],
             z_val=new_rotation[2],
-            w_val=new_rotation[3]
-        )
+            w_val=new_rotation[3],
+        ),
     )
     return new_pose
 
 
 def getPoseAfterMakeActions(
-        pose: airsim.Pose,
-        actions,
+    pose: airsim.Pose,
+    actions,
 ):
     current_pose = copy.deepcopy(pose)
     for action in actions:
@@ -555,11 +698,17 @@ def cast_point_to_nearest_node_in_nav_graph_2(pos, nav_graph_token_dict) -> str:
     Found = False
     radius = 12
     while not Found:
-        xyz_limit = np.array([
-            pos[0] + radius, pos[0] - radius,
-            pos[1] + radius, pos[1] - radius,
-            pos[2] + radius, pos[2] - radius,
-        ], np.float32)
+        xyz_limit = np.array(
+            [
+                pos[0] + radius,
+                pos[0] - radius,
+                pos[1] + radius,
+                pos[1] - radius,
+                pos[2] + radius,
+                pos[2] - radius,
+            ],
+            np.float32,
+        )
 
         nav_points_limit = VerticesPreprocess(nav_points, xyz_limit)
 
@@ -575,10 +724,11 @@ def cast_point_to_nearest_node_in_nav_graph_2(pos, nav_graph_token_dict) -> str:
     nearest_point = nav_points_limit[np.argsort(distance_list)[0]]
 
     nearest_node_token_idx = WhereIs3(nearest_point, nav_points)
-    assert nearest_node_token_idx != -1, 'wrong nearest_node_token_idx'
+    assert nearest_node_token_idx != -1, "wrong nearest_node_token_idx"
     nearest_node_token = node_key_list[nearest_node_token_idx]
 
     return nearest_node_token
+
 
 @nb.njit(nogil=True, cache=True)
 def VerticesPreprocess(vertices: np.array, xyz_limit: np.array):
@@ -606,12 +756,15 @@ def VerticesPreprocess(vertices: np.array, xyz_limit: np.array):
 
     return dims
 
+
 @nb.njit(nogil=True, cache=True)
 def WhereIs3(ele, data):
     for idx in range(len(data)):
-        if (ele[0] == data[idx][0]) and \
-            (ele[1] == data[idx][1]) and \
-            (ele[2] == data[idx][2]):
+        if (
+            (ele[0] == data[idx][0])
+            and (ele[1] == data[idx][1])
+            and (ele[2] == data[idx][2])
+        ):
             return idx
     return -1
 
@@ -621,18 +774,27 @@ def cast_point_to_nearest_node_in_nav_graph(pos, nav_graph_token_dict) -> str:
     node_key_list = np.array(list(nav_graph_token_dict.keys()))
     distance_list = np.zeros(shape=(len(nav_graph_token_dict)), dtype=np.float32)
     distance_list += -1
-    nav_points = np.array(list(nav_graph_token_dict.values()), np.float32).reshape((-1, 3))
+    nav_points = np.array(list(nav_graph_token_dict.values()), np.float32).reshape(
+        (-1, 3)
+    )
 
-    nearest_node_token = _cast_point_to_nearest_node_in_nav_graph_NUMBA(pos, node_key_list, distance_list, nav_points)
+    nearest_node_token = _cast_point_to_nearest_node_in_nav_graph_NUMBA(
+        pos, node_key_list, distance_list, nav_points
+    )
 
     return nearest_node_token
 
+
 @nb.njit(nogil=True, cache=True)
-def _cast_point_to_nearest_node_in_nav_graph_NUMBA(pos, node_key_list, distance_list, nav_points):
+def _cast_point_to_nearest_node_in_nav_graph_NUMBA(
+    pos, node_key_list, distance_list, nav_points
+):
     for idx in range(len(node_key_list)):
-        if abs(nav_points[idx][0] - pos[0]) <= 30 and \
-            abs(nav_points[idx][1] - pos[1]) <= 30 and \
-            abs(nav_points[idx][2] - pos[2]) <= 20:
+        if (
+            abs(nav_points[idx][0] - pos[0]) <= 30
+            and abs(nav_points[idx][1] - pos[1]) <= 30
+            and abs(nav_points[idx][2] - pos[2]) <= 20
+        ):
             distance_list[idx] = EuclideanDistance3(pos[0:3], nav_points[idx][0:3])
 
     for idx in np.argsort(distance_list):
@@ -647,27 +809,35 @@ def _cast_point_to_nearest_node_in_nav_graph_NUMBA(pos, node_key_list, distance_
 
 
 def get_pano_observations(
-        current_pose: airsim.Pose,
-        tool: AirVLNSimulatorClientTool,
-        scene_id=0
+    current_pose: airsim.Pose, tool: AirVLNSimulatorClientTool, scene_id=0
 ):
     # return pano rgb-d observation.
     # pano sequence:
     # front, slightly right, right, slightly back right, back,
     # slightly back left, left, slightly left
-    actions = [3,3,3]
+    actions = [3, 3, 3]
     pano_obs = []
     pano_pose = []
     new_pose = current_pose
     for i in range(8):
-        pano_pose.append(np.array(
-            [new_pose.position.x_val, new_pose.position.y_val, new_pose.position.z_val,
-             new_pose.orientation.x_val,new_pose.orientation.y_val,new_pose.orientation.z_val,new_pose.orientation.w_val]))
+        pano_pose.append(
+            np.array(
+                [
+                    new_pose.position.x_val,
+                    new_pose.position.y_val,
+                    new_pose.position.z_val,
+                    new_pose.orientation.x_val,
+                    new_pose.orientation.y_val,
+                    new_pose.orientation.z_val,
+                    new_pose.orientation.w_val,
+                ]
+            )
+        )
         # print(f"new pose:{new_pose}")
         if scene_id in [1, 7]:
-            obs_responses = tool.getImageResponses(camera_id='front_0')
+            obs_responses = tool.getImageResponses(camera_id="front_0")
         else:
-            obs_responses = tool.getImageResponses_v2(camera_id='front_0')
+            obs_responses = tool.getImageResponses_v2(camera_id="front_0")
         pano_obs.append(obs_responses[0][0])
         new_pose = getPoseAfterMakeActions(new_pose, actions)
         tool.setPoses([[new_pose]])
@@ -676,9 +846,7 @@ def get_pano_observations(
 
 
 def get_front_observations(
-        current_pose: airsim.Pose,
-        tool: AirVLNSimulatorClientTool,
-        scene_id=0
+    current_pose: airsim.Pose, tool: AirVLNSimulatorClientTool, scene_id=0
 ):
     # return pano rgb-d observation.
     # pano sequence:
@@ -688,9 +856,9 @@ def get_front_observations(
     pano_pose = []
 
     if scene_id in [1, 7]:
-        obs_responses = tool.getImageResponses(camera_id='front_0')
+        obs_responses = tool.getImageResponses(camera_id="front_0")
     else:
-        obs_responses = tool.getImageResponses_v2(camera_id='front_0')
+        obs_responses = tool.getImageResponses_v2(camera_id="front_0")
     pano_obs.append(obs_responses[0][0])
 
     return pano_obs, pano_pose

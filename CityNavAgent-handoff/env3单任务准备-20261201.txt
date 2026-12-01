@@ -1,0 +1,63 @@
+env_3 单任务资源准备（2026-12-01）
+
+用户选择 env_3，并明确批准下载约729MB单任务资源。
+下载来源：官方 CityNavAgent README 的 Google Drive 数据目录、官方 AirVLN README 的 Kaggle 场景目录。
+https://github.com/EmbodiedCity/CityNavAgent.code
+https://drive.google.com/drive/folders/1k8PPf83JEsisCAKXFWRc0xLROloQ8290
+https://www.kaggle.com/datasets/shuboliu/aerialvln-simulators
+
+本次官方 Drive 目录只看到了 env_3 和 env_14 的 mem_graphs 和 mem_graphs_pruned；env_1 有标注但无对应公开记忆图。
+因此第一条完整官方记忆导航任务改为 env_3。不能将 env_3 的图用于 env_1。
+
+已下载并校验
+11个env_3场景文件：原始大小合计668444400字节。
+data/gt_by_env/3/val_seen_landmk.json：909521字节，包含29条任务，28条地标非空。
+data/mem_graphs/3.pkl：36307916字节。
+data/mem_graphs_pruned/3/val_seen/39OWYR0EPTP8S0UVO2ERQR5AHEQFYA.pkl：23006807字节。
+合计原始资源728668644字节，仅准备了一条任务的逐任务图，不能直接跑完整29条。
+选择的是标注顺序中首个地标非空且官方图存在的任务，不是根据导航结果挑选。
+
+下载与检查记录
+output/data-setup/env3-download-plan.json：文件清单、源ID、预期大小。
+output/data-setup/env3-download-results.json：源地址、大小、SHA256及场景官方传输校验值。
+scripts/download_env3_smoke.py：下载器，支持原始文件和Kaggle单文件ZIP。
+Kaggle的小文件直接返回内容，大文件返回ZIP；初次按原始大小判断失败，后续识别后复用完整ZIP并校验解压，没有重下整个数据集。
+两个完整ZIP留在output/data-setup/archives，便于复用。
+Google Drive文件核对公开目录大小并记录SHA256，未发现官方独立摘要，不能把自行计算摘要称为官方哈希认证。
+
+scripts/check_navigation_assets.py已通过：
+episode_id=39OWYR0EPTP8S0UVO2ERQR5AHEQFYA
+3个地标，83个参考路径点；任务图28个pos/28个images。
+动作图43973个节点、2571010条边。
+报告：output/data-setup/navigation-assets-check.json。
+
+env_3场景验证
+原始ELF SHA256=c3728533f0b1c55cb947b9f00f6e6fd997b10f2ff1a39a22913e47eab62267b3。
+它与env_1二进制不同，不能套用env_1地址固定的预加载适配。
+直接运行env_3原始程序，Drone_1/front_0，256x256，端口41451：RGB、DepthPlanar、DepthPerspective、DepthVis全部通过取图检查。
+平面深度约5.51~460.25米，透视深度约8.86~471米，非恒定且不全为1。
+报告：output/native-smoke/20261201T094644Z/report.json。
+配置：scripts/native_airsim_env3_settings.json；Drone_1的Z=0，front_0的Pitch=0，与正式导航默认配置方向保持一致。
+启动命令（先关闭其他场景，--settings放在命令末尾）：
+  bash ENVs/env_3/LinuxNoEditor/AirVLN.sh -vulkan -windowed -ResX=640 -ResY=480 -NoSound -log --settings /home/fox-coat/projects/CityNavAgent/scripts/native_airsim_env3_settings.json
+
+模型API准备
+用户表示采用兼容OpenAI的第三方API，并询问DeepSeek是否支持图片。
+根据当前官方文档，deepseek-flash支持图片及Chat Completions多模态请求：
+https://api-docs.deepseek.com/guides/vision/
+已添加.env.example，提供DeepSeek官方API示例；用户尚未明确提交实际服务配置或密钥。
+SimRun.py改为读取OPENAI_API_KEY和CITYNAV_LLM_MODEL；OpenAI SDK自动读取OPENAI_BASE_URL。
+.env和.env.*已加入.gitignore，.env.example可保留。
+已安装openai1.58.1/httpx0.27.2，使用假密钥离线初始化项目OpenAI_LLM_v2和自定义BASE_URL通过，无API网络请求/费用。
+pip check通过；当前完整pip快照 scripts/requirements-native-navigation-prep.lock.txt。
+
+后续尚需处理
+1. SAM源码及权重、CLIP源码及ViT-L/14权重，剩余导航依赖（Open3D、numba、h5py、utm、fastdtw等）尚未补齐。
+2. 为单任务增加明确episode过滤，默认完整29条会缺其余图；SimRun仍默认env3/SAM。
+3. 服务端路径仍硬编码到兄弟AirVLN-main/ENVs，需适配当前项目内ENVs；30000控制端口尚未联调。
+4. 源码审阅发现DINO探索分支没有给next_landmark_found赋值，不能声称DINO完整导航路径已经可用。
+5. 待用户在本地配置密钥，做受控图像API测试和单任务导航；使用DeepSeek的结果不等于论文原模型指标复现。
+6. utils/env_utils.py有用户既有修改，本次未修改。
+
+后续更新：以上依赖/模型/入口/服务端/图像API/单任务执行缺项现已处理，详见“单任务导航验收-20261201.txt”。
+最终任务运行退出码0，完成探索、记忆路径和评分；60步预算内未到达目标，NE约43.57米，不能认定论文效果已复现。

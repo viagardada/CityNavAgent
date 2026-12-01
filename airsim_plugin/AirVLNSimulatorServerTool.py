@@ -1,4 +1,6 @@
 import argparse
+import socket
+import airsim
 import threading
 import msgpackrpc
 from pathlib import Path
@@ -65,9 +67,9 @@ AIRSIM_SETTINGS_TEMPLATE = {
 }
 
 
-def create_drones(drone_num_per_env=1, show_scene=False, uav_mode=False) -> dict:
-    img_height = 512
-    img_width = 512
+def create_drones(drone_num_per_env=1, show_scene=False, uav_mode=False, image_width=512, image_height=512) -> dict:
+    img_height = image_height
+    img_width = image_width
     FOV = 90
 
     print("drone created!")
@@ -206,403 +208,139 @@ def create_drones(drone_num_per_env=1, show_scene=False, uav_mode=False) -> dict
             raise NotImplementedError
 
         airsim_settings['Vehicles'][str(drone_name)] = copy.deepcopy(drone)
-    print(airsim_settings)
     return airsim_settings
 
 
-def pid_exists(pid) -> bool:
-    """
-    Check whether pid exists in the current process table.
-    UNIX only.
-    """
-    if pid < 0:
-        return False
-
-    try:
-        os.kill(pid, 0)
-    except OSError as err:
-        if err.errno == errno.ESRCH:
-            # ESRCH == No such process
-            return False
-        elif err.errno == errno.EPERM:
-            # EPERM clearly means there's a process to deny access to
-            return True
-        else:
-            # According to "man 2 kill" possible error values are
-            # (EINVAL, EPERM, ESRCH)
-            raise
-    else:
-        return True
-
-
-def FromPortGetPid(port: int):
-    subprocess_execute = "netstat -nlp | grep {}".format(
-        port,
-    )
-
-    try:
-        p = subprocess.Popen(
-            subprocess_execute,
-            stdin=None, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            shell=True,
-        )
-    except Exception as e:
-        print(
-            "{}\t{}\t{}".format(
-                str(time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())),
-                'FromPortGetPid',
-                e,
-            )
-        )
-        return None
-    except:
-        return None
-
-    pid = None
-    for line in iter(p.stdout.readline, b''):
-        line = str(line, encoding="utf-8")
-        if 'tcp' in line:
-            pid = line.strip().split()[-1].split('/')[0]
-            try:
-                pid = int(pid)
-            except:
-                pid = None
-            break
-
-    try:
-        # os.system(("kill -9 {}".format(p.pid)))
-        os.kill(p.pid, signal.SIGKILL)
-    except:
-        pass
-
-    return pid
-
-
-def KillPid(pid) -> None:
-    if pid is None or not isinstance(pid, int):
-        print('pid is not int')
-        return
-
-    while pid_exists(pid):
-        try:
-            # os.system(("kill -9 {}".format(pid)))
-            os.kill(pid, signal.SIGKILL)
-        except Exception as e:
-            pass
-        time.sleep(0.5)
-
-    return
-
-
-def KillPorts(ports) -> None:
-    threads = []
-
-    def _kill_port(index, port):
-        pid = FromPortGetPid(port)
-        KillPid(pid)
-
-    for index, port in enumerate(ports):
-        thread = threading.Thread(target=_kill_port, args=(index, port))
-        threads.append(thread)
-    for thread in threads:
-        thread.setDaemon(True)
-        thread.start()
-    for thread in threads:
-        thread.join()
-    threads = []
-
-    return
-
-
-def KillAirVLN() -> None:
-    subprocess_execute = "pkill -9 AirVLN"
-
-    try:
-        p = subprocess.Popen(
-            subprocess_execute,
-            stdin=None, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            shell=True,
-        )
-    except Exception as e:
-        print(
-            "{}\t{}\t{}".format(
-                str(time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())),
-                'KillAirVLN',
-                e,
-            )
-        )
-        return
-    except:
-        return
-
-    try:
-        # os.system(("kill -9 {}".format(p.pid)))
-        os.kill(p.pid, signal.SIGKILL)
-    except:
-        pass
-
-    time.sleep(1)
-    return
-
-
-class EventHandler(object):
+class EventHandler:
     def __init__(self):
-        scene_ports = []
-        for i in range(1000):
-            scene_ports.append(
-                int(args.port) + (i+1)
-            )
-        self.scene_ports = scene_ports
-
-        scene_gpus = []
-        while len(scene_gpus) < 100:
-            scene_gpus += GPU_IDS.copy()
-        self.scene_gpus = scene_gpus
-
+        self.scene_processes = {}
+        self.scene_logs = {}
         self.scene_used_ports = []
 
-    def ping(self) -> bool:
+    def ping(self):
         return True
 
-    def _open_scenes(self, ip: str , scen_ids: list):
-        print(
-            "{}\t关闭场景中".format(
-                str(time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())),
-            )
-        )
-        KillPorts(self.scene_used_ports)
-        self.scene_used_ports = []
-        # KillAirVLN()
-        print(
-            "{}\t已关闭所有场景".format(
-                str(time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())),
-            )
-        )
-
-
-        # Occupied airsim port 1
-        ports = []
-        index = 0
-        while len(ports) < len(scen_ids):
-            pid = FromPortGetPid(self.scene_ports[index])
-            if pid is None or not isinstance(pid, int):
-                ports.append(self.scene_ports[index])
-            index += 1
-
-        KillPorts(ports)
-
-
-        # Occupied GPU 2
-        gpus = [self.scene_gpus[index] for index in range(len(scen_ids))]
-
-
-        # search scene path 3
-        choose_env_exe_paths = []
-        for scen_id in scen_ids:
-            if str(scen_id).lower() == 'none':
-                choose_env_exe_paths.append(None)
-                continue
-
-            res = glob.glob((str(SEARCH_ENVs_PATH) + '/**/' + 'env_' + str(scen_id) + '/LinuxNoEditor/AirVLN.sh'), recursive=True)
-            if len(res) > 0:
-                choose_env_exe_paths.append(res[0])
-            else:
-                print(f'can not find scene file: {scen_id}')
-                raise KeyError
-
-
-        p_s = []
-        for index in range(len(scen_ids)):
-            # airsim settings 4
-            airsim_settings = create_drones()
-            airsim_settings['ApiServerPort'] = int(ports[index])
-            airsim_settings_write_content = json.dumps(airsim_settings)
-            if not os.path.exists(str(CWD_DIR / 'airsim_plugin/settings' / str(index+1))):
-                os.makedirs(str(CWD_DIR / 'airsim_plugin/settings' / str(index+1)), exist_ok=True)
-            with open(str(CWD_DIR / 'airsim_plugin/settings' / str(index+1) / 'settings.json'), 'w', encoding='utf-8') as dump_f:
-                dump_f.write(airsim_settings_write_content)
-
-
-            # open scene 5
-            if choose_env_exe_paths[index] is None:
-                p_s.append(None)
-                continue
-            else:
-                subprocess_execute = "bash {} -RenderOffscreen -NoSound -NoVSync -GraphicsAdapter={} --settings {} ".format(
-                    choose_env_exe_paths[index],
-                    gpus[index],
-                    str(CWD_DIR / 'airsim_plugin/settings' / str(index+1) / 'settings.json'),
-                )
-
+    def _close_owned_scenes(self):
+        for process in self.scene_processes.values():
+            if process.poll() is None:
+                process.terminate()
                 try:
-                    p = subprocess.Popen(
-                        subprocess_execute,
-                        stdin=None, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                        shell=True,
-                    )
-                    p_s.append(p)
-                except Exception as e:
-                    print(
-                        "{}\t{}".format(
-                            str(time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())),
-                            e,
-                        )
-                    )
-                    return False, None
-                except:
-                    return False, None
-        time.sleep(3)
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+        for stream in self.scene_logs.values():
+            stream.close()
+        self.scene_processes.clear()
+        self.scene_logs.clear()
+        self.scene_used_ports.clear()
 
-        # check
-        threads = []
+    def close_scenes(self, ip):
+        self._close_owned_scenes()
+        return True
 
-        def _check_scene(index, p):
-            if p is None:
-                print(
-                    "{}\t打开第{}个场景(场景{})\tgpu:{}".format(
-                        str(time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())),
-                        index,
-                        None,
-                        gpus[index],
-                    )
-                )
-                return
-
-            for line in iter(p.stdout.readline, b''):
-                if 'Drone_' in str(line):
+    def reopen_scenes(self, ip, scen_ids):
+        self._close_owned_scenes()
+        ports = []
+        try:
+            candidate = args.port + 1
+            for index, scene in enumerate(scen_ids):
+                while True:
+                    with socket.socket() as probe:
+                        try:
+                            probe.bind(('127.0.0.1', candidate))
+                        except OSError:
+                            candidate += 1
+                            continue
                     break
-
-            try:
-                p.terminate()
-                # os.system(("kill -9 {}".format(p.pid)))
-                os.kill(p.pid, signal.SIGKILL)
-            except:
-                pass
-
-            print(
-                "{}\t打开第{}个场景(场景{})\tgpu:{}".format(
-                    str(time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())),
-                    index,
-                    scen_ids[index],
-                    gpus[index],
-                )
-            )
-            return
-
-        for index, p in enumerate(p_s):
-            thread = threading.Thread(target=_check_scene, args=(index, p))
-            threads.append(thread)
-        for thread in threads:
-            thread.setDaemon(True)
-            thread.start()
-        for thread in threads:
-            thread.join()
-        threads = []
-
-        # ChangeNice(ports)
-
-        self.scene_used_ports += copy.deepcopy(ports)
-
-        return True, (ip, ports)
-
-    def reopen_scenes(self, ip: str, scen_ids: list):
-        print(
-            "{}\tSTART reopen_scenes".format(
-                str(time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())),
-            )
-        )
-        try:
-            result = self._open_scenes(ip, scen_ids)
-        except Exception as e:
-            print(e)
-            result = False, None
-        print(
-            "{}\tEND reopen_scenes".format(
-                str(time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())),
-            )
-        )
-        return result
-
-    def close_scenes(self, ip: str) -> bool:
-        print(
-            "{}\tSTART close_scenes".format(
-                str(time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())),
-            )
-        )
-
-        try:
-            KillPorts(self.scene_used_ports)
-            self.scene_used_ports = []
-            # KillPorts(self.scene_ports)
-            # KillAirVLN()
-
-            result = True
-        except Exception as e:
-            print(e)
-            result = False
-
-        print(
-            "{}\tEND close_scenes".format(
-                str(time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())),
-            )
-        )
-        return result
+                port = candidate
+                candidate += 1
+                ports.append(port)
+                if scene is None or str(scene).lower() == 'none':
+                    continue
+                scene_id = int(scene)
+                directory = SEARCH_ENVs_PATH / f'env_{scene_id}' / 'LinuxNoEditor'
+                binary = directory / 'AirVLN/Binaries/Linux/AirVLN-Linux-Shipping'
+                if not binary.is_file():
+                    raise FileNotFoundError(f'Scene executable missing: {binary}')
+                settings = create_drones(image_width=args.image_width, image_height=args.image_height)
+                settings['ApiServerPort'] = port
+                settings_path = CWD_DIR / 'airsim_plugin/settings' / str(port) / 'settings.json'
+                settings_path.parent.mkdir(parents=True, exist_ok=True)
+                settings_path.write_text(json.dumps(settings), encoding='utf-8')
+                engine_args = ['-vulkan', '-RenderOffscreen', '-NoSound',
+                               f'-GraphicsAdapter={GPU_IDS[index % len(GPU_IDS)]}']
+                if scene_id == 1:
+                    command = [sys.executable, str(CWD_DIR / 'scripts/run_env1_depth_hdr.py'),
+                               *engine_args, '--settings', str(settings_path)]
+                else:
+                    command = [str(binary), 'AirVLN', *engine_args, '--settings', str(settings_path)]
+                log_path = CWD_DIR / 'output/simulator' / f'env_{scene_id}_{port}.log'
+                log_path.parent.mkdir(parents=True, exist_ok=True)
+                stream = log_path.open('w', buffering=1)
+                self.scene_logs[port] = stream
+                process = subprocess.Popen(command, cwd=CWD_DIR, stdin=subprocess.DEVNULL,
+                                           stdout=stream, stderr=subprocess.STDOUT)
+                self.scene_processes[port] = process
+                deadline = time.monotonic() + args.startup_timeout
+                client = None
+                while time.monotonic() < deadline:
+                    if process.poll() is not None:
+                        raise RuntimeError(f'Scene exited {process.returncode}; see {log_path}')
+                    with socket.socket() as probe:
+                        probe.settimeout(0.2)
+                        connected = probe.connect_ex(('127.0.0.1', port)) == 0
+                    if connected:
+                        try:
+                            client = client or airsim.VehicleClient(ip='127.0.0.1', port=port, timeout_value=2)
+                            if client.ping() and 'Drone_1' in client.listVehicles():
+                                break
+                        except Exception:
+                            pass
+                    time.sleep(0.2)
+                else:
+                    raise TimeoutError(f'Scene startup timed out; see {log_path}')
+                self.scene_used_ports.append(port)
+                print(f'Ready: env_{scene_id}, RPC {port}, log {log_path}', flush=True)
+            return True, (ip, ports)
+        except Exception as error:
+            print(f'Scene startup failed: {error}', flush=True)
+            self._close_owned_scenes()
+            return False, None
 
 
-def serve_background(server, daemon=False):
-    def _start_server(server):
-        server.start()
+def serve():
+    handler = EventHandler()
+    server = msgpackrpc.Server(handler)
+    server.listen(msgpackrpc.Address('127.0.0.1', args.port))
+    def shutdown(signum, frame):
+        handler._close_owned_scenes()
         server.close()
-
-    t = threading.Thread(target=_start_server, args=(server,))
-    t.setDaemon(daemon)
-    t.start()
-    return t
-
-
-def serve(daemon=False):
+        raise SystemExit(0)
+    signal.signal(signal.SIGINT, shutdown)
+    signal.signal(signal.SIGTERM, shutdown)
+    print(f'Simulator control listening on 127.0.0.1:{args.port}', flush=True)
     try:
-        server = msgpackrpc.Server(EventHandler())
-        addr = msgpackrpc.Address(HOST, PORT)
-        server.listen(addr)
-
-        thread = serve_background(server, daemon)
-
-        return addr, server, thread
-    except Exception as err:
-        print(err)
-        pass
+        server.start()
+    finally:
+        handler._close_owned_scenes()
+        server.close()
 
 
 if __name__ == '__main__':
-    # Argument
+    import socket
+    import airsim
     parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "--gpus",
-        type=str,
-        default='0',
-    )
-    parser.add_argument(
-        "--port",
-        type=int,
-        default=30000,
-        help='server port'
-    )
+    parser.add_argument('--gpus', default='0')
+    parser.add_argument('--port', type=int, default=30000)
+    parser.add_argument('--env-root', type=Path)
+    parser.add_argument('--image-width', type=int, default=256)
+    parser.add_argument('--image-height', type=int, default=256)
+    parser.add_argument('--startup-timeout', type=float, default=60)
     args = parser.parse_args()
-
-    HOST = '127.0.0.1'
-    PORT = int(args.port)
-
-    CWD_DIR = Path(str(os.getcwd())).resolve()
-    PROJECT_ROOT_DIR = CWD_DIR.parent / 'AirVLN-main'
-    SEARCH_ENVs_PATH = PROJECT_ROOT_DIR / 'ENVs'
-    assert os.path.exists(str(SEARCH_ENVs_PATH)), 'error'
-
-    gpu_list = []
-    gpus = str(args.gpus).split(',')
-    for gpu in gpus:
-        gpu_list.append(int(gpu.strip()))
-    GPU_IDS = gpu_list.copy()
-
-    addr, server, thread = serve()
-    print(f"start listening \t{addr._host}:{addr._port}")
+    CWD_DIR = Path(__file__).resolve().parents[1]
+    SEARCH_ENVs_PATH = (args.env_root or CWD_DIR / 'ENVs').resolve()
+    GPU_IDS = [int(gpu.strip()) for gpu in args.gpus.split(',')]
+    if not SEARCH_ENVs_PATH.is_dir():
+        parser.error(f'Environment directory missing: {SEARCH_ENVs_PATH}')
+    serve()

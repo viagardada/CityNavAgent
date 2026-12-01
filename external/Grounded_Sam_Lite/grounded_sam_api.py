@@ -1,4 +1,5 @@
 import sys
+import os
 sys.path.append(".GroundingDINO")
 
 from groundingdino.util.slconfig import SLConfig
@@ -8,7 +9,6 @@ import groundingdino.datasets.transforms as T
 
 from segment_anything import (
     sam_model_registry,
-    sam_hq_model_registry,
     SamPredictor
 )
 
@@ -51,6 +51,12 @@ class GroundedSam:
         _ = model.eval()
         return model
 
+
+    def _set_sam_image(self, image):
+        if os.environ.get("CITYNAV_DINO_CPU_OFFLOAD", "0") == "1" and self.device == "cuda":
+            self.dino.to("cpu")
+            torch.cuda.empty_cache()
+        self.sam.set_image(image)
 
     def get_dino_output(self, image, caption, box_threshold, text_threshold, with_logits=True):
         caption = caption.lower()
@@ -147,7 +153,7 @@ class GroundedSam:
                 best_bboxes.append(pred_boxes[i:i+1, :])
 
         boxes_filt = torch.cat(best_bboxes, dim=0)
-        self.sam.set_image(image)
+        self._set_sam_image(image)
         for i in range(boxes_filt.size(0)):
             boxes_filt[i] = boxes_filt[i] * torch.Tensor([w, h, w, h])
             boxes_filt[i][:2] -= boxes_filt[i][2:] / 2
@@ -199,7 +205,7 @@ class GroundedSam:
 
         boxes_filt, pred_phrases = self.get_dino_output(image_pil, text_prompt, box_threshold, text_threshold)
 
-        self.sam.set_image(image)
+        self._set_sam_image(image)
         for i in range(boxes_filt.size(0)):
             boxes_filt[i] = boxes_filt[i] * torch.Tensor([w, h, w, h])
             boxes_filt[i][:2] -= boxes_filt[i][2:] / 2

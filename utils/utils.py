@@ -10,7 +10,7 @@ import math
 import numpy as np
 
 from src.common.param import args
-from maps import compute_shortest_path
+from utils.maps import compute_shortest_path
 
 
 def to_eularian_angles(xyzw):
@@ -250,8 +250,8 @@ def calculate_movement_steps(A, B, h_ss=5.0, v_ss=2.0, yaw_ss=15):
     # delta_yaw_inter = np.append(np.arange(0, np.abs(delta_yaw), np.deg2rad(yaw_ss)) * np.sign(delta_yaw), delta_yaw)
     delta_yaw_inter = np.append(np.arange(0, rot_angle, np.deg2rad(yaw_ss)) * rot_direction, rot_angle * rot_direction)
 
-    delta_pos_x_inter = np.array([0 + x_step * (i + 1) for i in range(h_step_size)] + [x_dist]) * x_dire if h_dist > 0 else []
-    delta_pos_y_inter = np.array([0 + y_step * (i + 1) for i in range(h_step_size)] + [y_dist]) * y_dire if h_dist > 0 else []
+    delta_pos_x_inter = np.array([x_step * (i + 1) for i in range(h_step_size)] + [delta_pos_h[0]]) if h_dist > 0 else []
+    delta_pos_y_inter = np.array([y_step * (i + 1) for i in range(h_step_size)] + [delta_pos_h[1]]) if h_dist > 0 else []
     delta_pos_z_inter = np.array([0 + v_ss * (i + 1) for i in range(v_step_size)] + [z_dist]) * z_dire if v_dist > 0 else []
 
     yaw_inter = A_ori[-1] + delta_yaw_inter
@@ -283,8 +283,8 @@ def calculate_movement_steps_mem(mem_g, mem_traj, h_ss=5.0, v_ss=2.0, y_ss=15):
     for ii in range(1, len(mem_traj)):
         mid_path, mid_nodes = compute_shortest_path(mem_g, mem_traj[ii - 1], mem_traj[ii])
         for jj in range(1, len(mid_path)):
-            start_coord = mid_path[jj-1][:3]
-            tar_coord = mid_path[jj][:3]
+            start_coord = mid_path[jj-1]
+            tar_coord = mid_path[jj]
             sz, mid_coords = calculate_movement_steps(start_coord, tar_coord, h_ss, v_ss, y_ss)
             action_traj.extend(mid_coords)
             step_size += sz

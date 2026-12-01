@@ -2,6 +2,7 @@ import cv2  # type: ignore
 import heapq
 import io
 import os
+from pathlib import Path
 import numpy as np
 import torch
 from typing import List, Tuple
@@ -41,7 +42,7 @@ def nodes_landmarks_similarity(
     graph: NavigationGraph, landmarks: List[str]
 ) -> np.ndarray:
     result = np.zeros((graph.vert_count, len(landmarks)))
-    model, preprocess = clip.load("ViT-L/14")
+    model, preprocess = clip.load("ViT-L/14", download_root=str(Path(__file__).resolve().parents[1] / "Grounded_Sam_Lite/weights/clip"))
     model.cuda().eval()
 
     text_labels = ["A photo of " + desc for desc in landmarks]

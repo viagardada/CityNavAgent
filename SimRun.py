@@ -11,6 +11,7 @@ from PIL import Image
 from tqdm import tqdm
 from typing import List
 
+from src.common.param import args
 from src.llm.query_llm import OpenAI_LLM_v2
 from src.llm.prompt_builder import landmark_caption_prompt_builder, \
     route_planning_prompt_builder, parse_viewpoint_response_v2
@@ -252,6 +253,10 @@ def explore_pipeline_by_sam(
     traversed_landmarks = landmarks_route[:next_landmark_idx]
     route_predict_prompt = route_planning_prompt_builder(navigation_instruction, landmarks_route, traversed_landmarks, landmarks_route[next_landmark_idx])
     route_predicted = llm.query_viewpoint_api(route_predict_prompt, viewpoint_img_path, show_response=False)
+    response_dir = os.path.join("output", "llm_responses")
+    os.makedirs(response_dir, exist_ok=True)
+    with open(os.path.join(response_dir, f"{time.time_ns()}.txt"), "w", encoding="utf-8") as response_file:
+        response_file.write(route_predicted)
     route_predicted_dict = parse_viewpoint_response_v2(route_predicted)
 
     if route_predicted_dict["is_found"]:
@@ -321,24 +326,53 @@ def explore_pipeline_by_sam(
     return int(step_size), new_pose, next_subgoal_found
 
 
-def CityNavAgent(scene_id, split, data_dir="./data", max_step_size=200, vlm_name="dino", record=False):
-    data_root = os.path.join(data_dir, f"gt_by_env/{env_id}/{split}_landmk.json")
-    graph_root = os.path.join(data_dir, f"mem_graphs_pruned/{env_id}/{split}")
-    graph_act_root = os.path.join(data_dir, f'mem_graphs/{env_id}.pkl')
+def CityNavAgent(scene_id, split, data_dir="./data", max_step_size=200, vlm_name="sam", record=False, episode_id=None, max_episodes=1, preflight=False):
+    data_root = os.path.join(data_dir, f"gt_by_env/{scene_id}/{split}_landmk.json")
+    graph_root = os.path.join(data_dir, f"mem_graphs_pruned/{scene_id}/{split}")
+    graph_act_root = os.path.join(data_dir, f'mem_graphs/{scene_id}.pkl')
 
     os.makedirs("obs_imgs", exist_ok=True)
 
     predict_routes = []
     with open(data_root, 'r') as f:
         navi_tasks = json.load(f)['episodes']
+    if episode_id is not None:
+        navi_tasks = [task for task in navi_tasks if task['episode_id'] == episode_id]
+        if not navi_tasks:
+            raise ValueError(f"Episode not found: {episode_id}")
+    if max_episodes < 0:
+        raise ValueError("max_episodes must be nonnegative")
+    if max_episodes:
+        navi_tasks = navi_tasks[:max_episodes]
+    if not navi_tasks:
+        raise ValueError("No navigation tasks selected")
+    required = [graph_act_root] + [os.path.join(graph_root, f"{task['episode_id']}.pkl") for task in navi_tasks]
+    required += ["external/Grounded_Sam_Lite/weights/groundingdino_swint_ogc.pth",
+                 "external/Grounded_Sam_Lite/weights/sam_vit_h_4b8939.pth",
+                 "external/Grounded_Sam_Lite/weights/clip/ViT-L-14.pt"]
+    missing = [path for path in required if not os.path.isfile(path)]
+    if missing:
+        raise FileNotFoundError("Missing navigation assets: " + ", ".join(missing))
+    if preflight:
+        print(json.dumps({"scene_id": scene_id, "split": split,
+                          "episodes": [task['episode_id'] for task in navi_tasks],
+                          "vlm": vlm_name, "api_key_configured": bool(os.environ.get("OPENAI_API_KEY")),
+                          "model": os.environ.get("CITYNAV_LLM_MODEL", "gpt-4o"),
+                          "assets_ready": True}, indent=2))
+        return
+    os.makedirs("output", exist_ok=True)
+
 
     nav_evaluator = CityNavEvaluator()
 
     # load LLM
+    api_key = os.environ.get("OPENAI_API_KEY")
+    if not api_key:
+        raise RuntimeError("Set OPENAI_API_KEY locally before starting navigation; see .env.example")
     llm = OpenAI_LLM_v2(
         max_tokens=10000,
-        model_name="gpt-4o",
-        api_key="your api key",
+        model_name=os.environ.get("CITYNAV_LLM_MODEL", "gpt-4o"),
+        api_key=api_key,
         client_type="openai",
         cache_name="navigation",
         finish_reasons=["stop", "length"],
@@ -359,7 +393,7 @@ def CityNavAgent(scene_id, split, data_dir="./data", max_step_size=200, vlm_name
     machines_info_xxx = [
         {
             'MACHINE_IP': '127.0.0.1',
-            'SOCKET_PORT': 30000,
+            'SOCKET_PORT': args.simulator_tool_port,
             'MAX_SCENE_NUM': 8,
             'open_scenes': [scene_id],
         },
@@ -480,7 +514,7 @@ def CityNavAgent(scene_id, split, data_dir="./data", max_step_size=200, vlm_name
 
                 rest_walks = action_traj[:rest_steps]
 
-                data_dict['pred_traj'].extend(rest_walks)
+                data_dict['pred_traj'].extend([pose[:3] for pose in rest_walks])
                 data_dict['pred_traj_memory'].extend(rest_walks)
 
                 stop_pos = rest_walks[-1][:3]
@@ -546,10 +580,14 @@ def CityNavAgent(scene_id, split, data_dir="./data", max_step_size=200, vlm_name
             data_dict.update({"success": False})
             print(f"############## Episode {episode_id}: failed. NE: {ne}")
 
+        predict_routes.append(data_dict)
+        # Preserve the completed trajectory even if evaluation raises an error.
+        with open(f'output/output_data_{scene_id}.json', 'w') as f:
+            json.dump(predict_routes, f, indent=4)
         nav_evaluator.update(data_dict)
         nav_evaluator.log_metrics()
-
-        predict_routes.append(data_dict)
+        with open(f'output/metrics_{scene_id}.json', 'w') as f:
+            json.dump(nav_evaluator.metrics, f, indent=4)
 
         if record:
             for pr in predict_routes:
@@ -564,8 +602,8 @@ def CityNavAgent(scene_id, split, data_dir="./data", max_step_size=200, vlm_name
                 final_traj.extend(mid_coords)
 
                 pr.update({'final_pred_traj': final_traj})
-            with open(f'output/output_data_{env_id}.json', 'w') as f:
-                json.dump(predict_routes, f, indent=4)
+        with open(f'output/output_data_{scene_id}.json', 'w') as f:
+            json.dump(predict_routes, f, indent=4)
 
     nav_evaluator.log_metrics()
 
@@ -576,7 +614,7 @@ def replay_path(trajectory_files, scene_id, img_type='rgb'):
     machines_info_xxx = [
         {
             'MACHINE_IP': '127.0.0.1',
-            'SOCKET_PORT': 30000,
+            'SOCKET_PORT': args.simulator_tool_port,
             'MAX_SCENE_NUM': 8,
             'open_scenes': [scene_id],
         },
@@ -677,12 +715,12 @@ def make_demo_video(data_root, env_id, episode_id):
 
 
 if __name__ == '__main__':
-    env_id = 3
-    split = "val_seen"
-    save_demo = False
-
-    # 1. record path; 2. replay the path; 3. make demo video
-    CityNavAgent(env_id, split, max_step_size=60, vlm_name="sam", record=save_demo)
-    if save_demo:
-        replay_path(f"./output/output_data_{env_id}.json", env_id, img_type='rgb')
-        make_demo_video('./output/video', env_id=env_id, episode_id='3IRIK4HM3JIZ640FRHTYZU0EJ9Y6CH')
+    from pathlib import Path
+    from dotenv import load_dotenv
+    root = Path(__file__).resolve().parent
+    load_dotenv(root / '.env', override=False)
+    os.chdir(root)
+    CityNavAgent(args.scene_id, args.split, data_dir=args.data_dir,
+                 max_step_size=args.max_nav_steps, vlm_name=args.vlm,
+                 record=args.record, episode_id=args.episode_id,
+                 max_episodes=args.max_episodes, preflight=args.preflight)

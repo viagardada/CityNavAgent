@@ -1,7 +1,6 @@
 import os
 from typing import List
 import openai
-import spacy
 
 
 PROMPT = """Take right next to an old white building. Look for a fire station, which you will see after passing by a school.
@@ -40,6 +39,7 @@ def remove_article(string):
 
 
 def text_to_landmarks_spacy(text: str) -> List[str]:
+    import spacy
     nlp = spacy.load("en_core_web_lg")
     doc = nlp(text)
     black_list = ["you", "left", "right", "left turn", "right turn"]

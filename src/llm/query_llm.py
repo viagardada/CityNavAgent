@@ -3,6 +3,8 @@ import os
 import time
 import base64
 import unicodedata
+import mimetypes
+from urllib.parse import urlparse
 
 from openai import OpenAI
 from openai import AzureOpenAI
@@ -22,6 +24,20 @@ class LLM:
         if os.path.isfile(self.cache_file):
             with open(self.cache_file) as f:
                 self.cache = json.load(f)
+
+    def request_options(self):
+        thinking = os.environ.get("CITYNAV_THINKING", "auto")
+        if thinking == "auto" and urlparse(str(self.client.base_url)).hostname == "api.deepseek.com":
+            thinking = "disabled"
+        if thinking in ("enabled", "disabled"):
+            return {"extra_body": {"thinking": {"type": thinking}}}
+        if thinking != "auto":
+            raise ValueError("CITYNAV_THINKING must be auto, enabled, or disabled")
+        return {}
+
+    def image_data_url(self, image_path):
+        mime = mimetypes.guess_type(str(image_path))[0] or "image/jpeg"
+        return f"data:{mime};base64,{self.encode_image(image_path)}"
 
     def query_api(self, prompt):
         raise NotImplementedError
@@ -66,6 +82,8 @@ class OpenAI_LLM_v1(LLM):
         if client_type == "openai":
             self.client = OpenAI(
                 api_key=api_key,
+                timeout=float(os.environ.get("CITYNAV_API_TIMEOUT", "60")),
+                max_retries=1,
             )
         elif client_type == "Azure":
             self.client = AzureOpenAI(
@@ -102,29 +120,28 @@ class OpenAI_LLM_v1(LLM):
                     base64_image = self.encode_image(img_p)
                     query_messages["content"].append({
                         "type": "image_url",
-                        "image_url": {"url": f"data:image/jpeg;base64,{base64_image}"}
+                        "image_url": {"url": self.image_data_url(image_path)}
                     })
 
             completion = self.client.chat.completions.create(
                 messages=[
                     query_messages
                 ],
-                model="gpt-4o",
+                model=self.model_name,
+                max_tokens=self.max_tokens,
+                **self.request_options(),
             )
 
             message = completion.choices[0].message
-            content = unicodedata.normalize('NFKC', message.content)
+            content = unicodedata.normalize('NFKC', message.content or "")
 
             return content
 
         try:
             response = query_func()
         except Exception as e:
-            print(e)
-            # self.save_cache()
-            time.sleep(10)
-            print('try again')
-            return self.query_api(prompt)
+            status = getattr(e, "status_code", None)
+            raise RuntimeError(f"Model API request failed: {type(e).__name__}, status={status}") from None
 
         if show_response:
             print('API Response:')
@@ -150,18 +167,20 @@ class OpenAI_LLM_v1(LLM):
                 base64_image = self.encode_image(image_path)
                 query_messages["content"].append({
                     "type": "image_url",
-                    "image_url": {"url": f"data:image/jpeg;base64,{base64_image}"}
+                    "image_url": {"url": self.image_data_url(image_path)}
                 })
 
             completion = self.client.chat.completions.create(
                 messages=[
                     query_messages
                 ],
-                model="gpt-4o",
+                model=self.model_name,
+                max_tokens=self.max_tokens,
+                **self.request_options(),
             )
 
             message = completion.choices[0].message
-            content = unicodedata.normalize('NFKC', message.content)
+            content = unicodedata.normalize('NFKC', message.content or "")
 
             return content
 
@@ -169,11 +188,8 @@ class OpenAI_LLM_v1(LLM):
             response = query_func()
 
         except Exception as e:
-            print(e)
-            # self.save_cache()
-            time.sleep(10)
-            print('try again')
-            return self.query_api(prompt)
+            status = getattr(e, "status_code", None)
+            raise RuntimeError(f"Model API request failed: {type(e).__name__}, status={status}") from None
 
         if show_response:
             print('API Response:')
@@ -204,22 +220,21 @@ class OpenAI_LLM_v1(LLM):
                 messages=[
                     sys_query_messages, query_messages
                 ],
-                model="gpt-4o",
+                model=self.model_name,
+                max_tokens=self.max_tokens,
+                **self.request_options(),
             )
 
             message = completion.choices[0].message
-            content = unicodedata.normalize('NFKC', message.content)
+            content = unicodedata.normalize('NFKC', message.content or "")
 
             return content
 
         try:
             response = query_func()
         except Exception as e:
-            print(e)
-            # self.save_cache()
-            time.sleep(10)
-            print('try again')
-            return self.query_api(prompt)
+            status = getattr(e, "status_code", None)
+            raise RuntimeError(f"Model API request failed: {type(e).__name__}, status={status}") from None
 
         if show_response:
             print('API Response:')
@@ -234,6 +249,8 @@ class OpenAI_LLM_v2(LLM):
         if client_type == "openai":
             self.client = OpenAI(
                 api_key=api_key,
+                timeout=float(os.environ.get("CITYNAV_API_TIMEOUT", "60")),
+                max_retries=1,
             )
         elif client_type == "Azure":
             self.client = AzureOpenAI(
@@ -265,7 +282,7 @@ class OpenAI_LLM_v2(LLM):
                     content_block.append({
                         "type": "image_url",
                         "image_url": {
-                            "url": f"data:image/jpeg;base64,{self.encode_image(img_p)}"
+                            "url": self.image_data_url(img_p)
                         }
                     })
             content_block.append({
@@ -280,22 +297,22 @@ class OpenAI_LLM_v2(LLM):
                         "content": content_block
                     }
                 ],
-                model="gpt-4o",
+                response_format={"type": "json_object"},
+                model=self.model_name,
+                max_tokens=self.max_tokens,
+                **self.request_options(),
             )
 
             message = completion.choices[0].message
-            content = unicodedata.normalize('NFKC', message.content)
+            content = unicodedata.normalize('NFKC', message.content or "")
 
             return content
 
         try:
             response = query_func()
         except Exception as e:
-            print(e)
-            # self.save_cache()
-            time.sleep(10)
-            print('try again')
-            return self.query_api(prompt)
+            status = getattr(e, "status_code", None)
+            raise RuntimeError(f"Model API request failed: {type(e).__name__}, status={status}") from None
 
         if show_response:
             print('API Response:')
@@ -321,18 +338,20 @@ class OpenAI_LLM_v2(LLM):
                 base64_image = self.encode_image(image_path)
                 query_messages["content"].append({
                     "type": "image_url",
-                    "image_url": {"url": f"data:image/jpeg;base64,{base64_image}"}
+                    "image_url": {"url": self.image_data_url(image_path)}
                 })
 
             completion = self.client.chat.completions.create(
                 messages=[
                     query_messages
                 ],
-                model="gpt-4o",
+                model=self.model_name,
+                max_tokens=self.max_tokens,
+                **self.request_options(),
             )
 
             message = completion.choices[0].message
-            content = unicodedata.normalize('NFKC', message.content)
+            content = unicodedata.normalize('NFKC', message.content or "")
 
             return content
 
@@ -340,11 +359,8 @@ class OpenAI_LLM_v2(LLM):
             response = query_func()
 
         except Exception as e:
-            print(e)
-            # self.save_cache()
-            time.sleep(10)
-            print('try again')
-            return self.query_api(prompt)
+            status = getattr(e, "status_code", None)
+            raise RuntimeError(f"Model API request failed: {type(e).__name__}, status={status}") from None
 
         if show_response:
             print('API Response:')

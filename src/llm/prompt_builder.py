@@ -28,10 +28,25 @@ def parse_viewpoint_response(resp):
 
 
 def parse_viewpoint_response_v2(resp):
-    cleaned_resp = resp.strip('`json\n').strip('`')
-    cleaned_resp = cleaned_resp.replace("True", "true").replace("False", "false")
-
-    json_resp = json.loads(cleaned_resp)
+    if not isinstance(resp, str) or not resp.strip():
+        raise ValueError("Empty navigation model response")
+    text = re.sub(r'(:\s*)(True|False)(?=\s*[,}])', lambda match: match[1] + match[2].lower(), resp.strip())
+    decoder = json.JSONDecoder()
+    json_resp = None
+    for match in re.finditer(r'\{', text):
+        try:
+            candidate, _ = decoder.raw_decode(text[match.start():])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(candidate, dict) and any(direction in str(key).lower() for key in candidate for direction in ('left', 'right', 'front')):
+            json_resp = candidate
+            break
+    if json_resp is None:
+        raise ValueError("Navigation model response contains no viewpoint JSON object")
+    if 'is_found' in json_resp and not isinstance(json_resp['is_found'], bool):
+        raise ValueError("Navigation is_found must be a JSON boolean")
+    if any(not isinstance(value, str) or not value.strip() for key, value in json_resp.items() if key != 'is_found'):
+        raise ValueError("Navigation viewpoint values must be nonempty object descriptions")
     reformat_resp = {}
     if "is_found" not in json_resp:
         print("Warning: LLM output missing 'is_found'")

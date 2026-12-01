@@ -1,0 +1,70 @@
+WSL 软件渲染隔离测试（2026-11-27）
+
+用户授权下载 LLVM 组件约72MB。实际另补 glslang-tools 2.6MB，共74,350,266字节，所有包通过Ubuntu元数据SHA256校验。
+组件仅解包到 /home/hmw/citynav-lavapipe-test/llvm，没有 apt 安装和系统设置改动。
+Mesa 26.2.5 使用此前已校验源码包、已有编译器及系统 libLLVM21。
+原版驱动：/home/hmw/citynav-lavapipe-test/stock
+实验驱动：/home/hmw/citynav-lavapipe-test/experiment
+仅实验源码 lvp_private.h 移除 R8_SRGB 的格式禁用分支，恢复已有 Gallium 格式实现；原文件有 .before-srgb-test 备份。
+系统 Mesa、Dozen、原版仿真器二进制及用户 utils/env_utils.py 未修改。
+
+验证：原版格式不支持、原版场景退出；实验版R8_SRGB图像分配、写入、shader采样和结果读取成功。
+sRGB采样与过滤测试结果：0.216638/0.608319/1.0，理论0.215861/0.607930/1.0，预设误差0.004内通过。
+该小测试不等同于完整Vulkan合规或全部场景渲染正确。
+
+最小设置和完整front_0采集配置均已连接Drone_1；取得真实城市场景RGB画面。
+使用可执行文件同目录的临时 settings.json，测试结束恢复原文件状态。
+最小配置仅RGB首次启动至取图约36秒；front_0配置测试结果如下。
+渲染使用CPU Lavapipe，未解决GPU Dozen格式限制；不能承诺实用导航帧率。
+
+当前诊断结果：
+{
+  "variant": "experiment",
+  "passed": false,
+  "rendering": "CPU Lavapipe",
+  "settings_location": "/mnt/d/workforce/project/CityNavAgent/ENVs/env_1/LinuxNoEditor/AirVLN/Binaries/Linux/settings.json",
+  "ping": true,
+  "vehicles": [
+    "Drone_1"
+  ],
+  "startup_seconds": 13.011108848004369,
+  "rgb_passed": true,
+  "depth_passed": false,
+  "image_shape": [
+    256,
+    256,
+    3
+  ],
+  "pixel_std": 48.07065148800783,
+  "depth_shape": [
+    256,
+    256
+  ],
+  "depth_quantiles_m": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+  ],
+  "depth_varies": false,
+  "planar_quantiles_m": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+  ],
+  "depth_vis_std": 70.00635602828649,
+  "capture_seconds": 27.045642435987247,
+  "total_seconds": 42.05948901499505,
+  "camera": "front_0"
+}
+
+深度结果若为固定值或深度测试false，则不能用于几何建图/完整导航；RGB取图成功不表示整个项目部署完成。
+后续继续优先WSL：排查深度材质、图像读取和软件Vulkan的兼容性。SAM、任务标注、记忆图及外部API配置仍待处理。
+
+复现命令（Ubuntu终端）：
+  bash ~/citynav-lavapipe-test/run-smoke.sh
+日志：~/citynav-lavapipe-test/results/experiment-project/
+诊断入口会测试RGB与深度；深度不合格时返回非零状态并保存RGB证据。
+显式软件渲染包装器：bash ~/citynav-lavapipe-test/run-with-lavapipe.sh COMMAND [ARGS...]
+系统默认驱动未被替换。
