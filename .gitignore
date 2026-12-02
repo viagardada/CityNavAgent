@@ -20,6 +20,7 @@ output/*
 !output/.gitkeep
 !output/snap/.gitkeep
 
+obs_imgs/*
 
 .idea/
 Oscar/
